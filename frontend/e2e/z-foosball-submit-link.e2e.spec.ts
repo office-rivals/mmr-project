@@ -1,0 +1,86 @@
+// A result typed on Submit that matches a game the goal counters recorded:
+// Submit offers to link it. The seed's Table 2 game (Blue 10–7 Yellow,
+// finished, unclaimed) is that game. Declining submits as typed and leaves
+// it unclaimed; linking claims it. It saves matches and uses up the seeded
+// game, so it runs after the earlier specs (z-).
+import { test, expect, type Page } from '@playwright/test';
+
+const SUBMIT_URL = '/test-org/test-league/submit';
+const TABLE_2_GAME = /Table 2: Blue 10–7 Yellow, who played\?/;
+
+async function pickPlayer(page: Page, displayName: string) {
+  await page
+    .locator('input[placeholder="Filter..."]')
+    .first()
+    .fill(displayName);
+  await page
+    .getByRole('option', { name: new RegExp(displayName) })
+    .first()
+    .click();
+}
+
+/** Ignores the banner: Alice and Bob beat Carol and Dave 10–7. */
+async function typeTenSeven(page: Page) {
+  await page.goto(SUBMIT_URL);
+  await expect(page.getByRole('link', { name: TABLE_2_GAME })).toBeVisible();
+  await pickPlayer(page, 'Alice Anderson');
+  await pickPlayer(page, 'Bob Brown');
+  await pickPlayer(page, 'Carol Carter');
+  await pickPlayer(page, 'Dave Davies');
+  await page.getByRole('button', { name: /We won/ }).click();
+  await page.getByRole('button', { name: '7', exact: true }).click();
+  await page.getByRole('button', { name: 'Submit result' }).click();
+
+  // By name: the page's "Uploading match result" overlay is a dialog too.
+  const offer = page.getByRole('dialog', {
+    name: 'Was this the game on Table 2?',
+  });
+  await expect(offer).toContainText('Blue 10–7 Yellow');
+  // Focus moves into the offer, not back behind it.
+  await expect(
+    offer.getByRole('button', { name: 'Yes, link it' })
+  ).toBeFocused();
+  return offer;
+}
+
+const leaderboard = (page: Page) =>
+  expect(
+    page.getByRole('heading', { level: 1, name: 'Leaderboard' })
+  ).toBeVisible();
+
+test.describe.serial('Submit offers to link a table game', () => {
+  test('declining submits the result as typed', async ({ page }) => {
+    const offer = await typeTenSeven(page);
+    await offer.getByRole('button', { name: 'No, submit as typed' }).click();
+    await leaderboard(page);
+
+    // Not linked: the table game still waits for its players.
+    await page.goto(SUBMIT_URL);
+    await expect(page.getByRole('link', { name: TABLE_2_GAME })).toBeVisible();
+  });
+
+  test('closing the offer submits nothing', async ({ page }) => {
+    const offer = await typeTenSeven(page);
+    await page.keyboard.press('Escape');
+    await expect(offer).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(SUBMIT_URL));
+    await expect(
+      page.getByRole('button', { name: 'Submit result' })
+    ).toBeEnabled();
+  });
+
+  test('linking saves the table game with the typed players', async ({
+    page,
+  }) => {
+    const offer = await typeTenSeven(page);
+    await offer.getByRole('button', { name: 'Yes, link it' }).click();
+    await leaderboard(page);
+
+    // Claimed: the banner no longer offers it.
+    await page.goto(SUBMIT_URL);
+    await expect(
+      page.getByRole('heading', { name: 'Submit match' })
+    ).toBeVisible();
+    await expect(page.getByRole('link', { name: TABLE_2_GAME })).toHaveCount(0);
+  });
+});

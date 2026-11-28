@@ -37,7 +37,7 @@ const loadTableClaimFn = createServerFn({ method: 'GET' })
     return { live, match: pickClaimMatch(claimable, live.match, data.matchId) };
   });
 
-const claimFn = createServerFn({ method: 'POST' })
+export const claimFn = createServerFn({ method: 'POST' })
   .validator(
     (input: {
       orgId: string;

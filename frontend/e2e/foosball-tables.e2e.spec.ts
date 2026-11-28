@@ -2,7 +2,7 @@
 // Table 1 (Red/White, scoreboard offline 40 h) has a live 3:2 game, Table 2
 // (Blue/Yellow, no scoreboard) a finished, claimable 10:7. Nothing here saves:
 // the dialogs and forms are opened and cancelled, so the seed stays as it is.
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 
 const LEAGUE_URL = '/test-org/test-league';
 const HARDWARE_URL = '/admin/test-org/hardware';
@@ -13,6 +13,16 @@ const deviceRow = (page: Page, deviceId: string) =>
   page.locator(`#device-${deviceId}`);
 const tableCard = (page: Page, teams: string) =>
   page.locator('[data-slot="card"]').filter({ hasText: `Teams: ${teams}` });
+
+// These controls are in the SSR markup before hydration wires them up, so a
+// click in that window is swallowed. Retry until `shown` appears; the guard
+// never clicks a toggle that is already open back closed.
+async function clickUntilShown(control: Locator, shown: Locator) {
+  await expect(async () => {
+    if (!(await shown.isVisible())) await control.click();
+    await expect(shown).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+}
 
 test.describe('Live table on the phone', () => {
   test('shows the score in the scoreboard order, with New game and no Undo', async ({
@@ -30,11 +40,11 @@ test.describe('Live table on the phone', () => {
       0
     );
 
-    await page.getByRole('button', { name: 'New game' }).click();
     const sheet = page.getByRole('dialog');
-    await expect(
+    await clickUntilShown(
+      page.getByRole('button', { name: 'New game' }),
       sheet.getByRole('button', { name: 'Save 3 : 2' })
-    ).toBeVisible();
+    );
     await expect(
       sheet.getByRole('button', { name: 'Throw it away' })
     ).toBeVisible();
@@ -100,14 +110,15 @@ test.describe('Hardware admin', () => {
   test('an unclaimed counter says whose goal it counts', async ({ page }) => {
     await page.goto(HARDWARE_URL);
     const form = page.locator('form').filter({ hasText: 'fb-0123456789b0' });
+    // The seed's org has two leagues, so each table names its league.
     await form
       .getByLabel('Table', { exact: true })
-      .selectOption({ label: 'Table 1' });
+      .selectOption({ label: 'Table 1 (Test League)' });
 
-    await form.getByRole('button', { name: 'White', exact: true }).click();
-    await expect(
+    await clickUntilShown(
+      form.getByRole('button', { name: 'White', exact: true }),
       form.getByText('A ball in this goal is a goal for Red.')
-    ).toBeVisible();
+    );
     await form.getByRole('button', { name: 'Red', exact: true }).click();
     await expect(
       form.getByText('A ball in this goal is a goal for White.')
@@ -118,8 +129,9 @@ test.describe('Hardware admin', () => {
   test('refuses two teams with the same name', async ({ page }) => {
     await page.goto(HARDWARE_URL);
     const card = tableCard(page, 'Red · White');
-    await card.getByRole('button', { name: 'Edit' }).click();
-    await card.locator(`#endB-${TABLE_1}`).fill('red');
+    const endB = card.locator(`#endB-${TABLE_1}`);
+    await clickUntilShown(card.getByRole('button', { name: 'Edit' }), endB);
+    await endB.fill('red');
     await card.getByRole('button', { name: 'Save table' }).click();
     await expect(
       card.getByText('The two teams need different names.')
@@ -130,8 +142,10 @@ test.describe('Hardware admin', () => {
   test('opens the beam settings and their Advanced fold', async ({ page }) => {
     await page.goto(HARDWARE_URL);
     const row = deviceRow(page, 'fb-0123456789ac');
-    await row.getByRole('button', { name: 'Beam settings' }).click();
-    await expect(row.getByText('Beam mode')).toBeVisible();
+    await clickUntilShown(
+      row.getByRole('button', { name: 'Beam settings' }),
+      row.getByText('Beam mode')
+    );
 
     await row.getByText('Advanced', { exact: true }).click();
     await expect(

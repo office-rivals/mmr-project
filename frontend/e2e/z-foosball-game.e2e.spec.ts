@@ -78,12 +78,18 @@ test('a game counted by the goal counters is followed live and saved', async ({
 }) => {
   // The owner issues the token the counters enrol with.
   await page.goto('/admin/test-org/hardware');
-  await page.getByRole('button', { name: 'Create token' }).click();
-  const token = await page
+  const created = page
     .getByRole('status')
-    .filter({ hasText: 'New enrolment token' })
-    .locator('code')
-    .innerText();
+    .filter({ hasText: 'New enrolment token' });
+  // The button is in the SSR markup before hydration wires it up, so a click
+  // in that window is swallowed. It relabels once a token exists, so it can't
+  // be clicked twice.
+  const createToken = page.getByRole('button', { name: 'Create token' });
+  await expect(async () => {
+    if (await createToken.isVisible()) await createToken.click();
+    await expect(created).toBeVisible({ timeout: 5000 });
+  }).toPass({ timeout: 20_000 });
+  const token = await created.locator('code').innerText();
 
   const yellow = goalCounter(request, YELLOW_COUNTER, token);
   const blue = goalCounter(request, BLUE_COUNTER, token);

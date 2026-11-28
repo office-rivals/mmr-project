@@ -9,8 +9,15 @@ import { createServerFn } from '@tanstack/react-start';
 import { HttpErrorView } from '@/components/http-error-view';
 import { LiveMatchBanner } from '@/components/play/live-match-banner';
 import { SubmitMatchPage } from '@/components/play/submit-match-page';
-import { TableClaim } from '@/features/foosball/table-claim';
-import { UnclaimedMatchesBanner } from '@/features/foosball/unclaimed-banner';
+import { TableClaim, claimFn } from '@/features/foosball/table-claim';
+import {
+  LinkTableGameDialog,
+  UnclaimedMatchesBanner,
+} from '@/features/foosball/unclaimed-banner';
+import {
+  tableGamesMatching,
+  unclaimedQuery,
+} from '@/features/foosball/unclaimed';
 import { HttpError } from '@/lib/http-error';
 import { prefetchQueueStatus } from '@/lib/queue-actions';
 import { failServerAction } from '@/lib/server/action-result';
@@ -30,6 +37,7 @@ import type {
   OrganizationMemberResponse,
   SubmitMatchPlayerRequest,
 } from '@/api-v3';
+import type { TypedResultGame } from '@/features/foosball/unclaimed';
 
 const leagueRoute = getRouteApi('/_authed/$orgSlug/$leagueSlug');
 
@@ -146,6 +154,27 @@ function isResolvedPlayerReference(
   return player !== null && !('error' in player);
 }
 
+/** Team 1's and team 2's players, or the first slot's error. */
+function resolveTeams(
+  input: SubmitMatchInput
+): SubmitMatchPlayerRequest[][] | { error: string } {
+  const teams = (
+    [
+      ['team1_player1', 'team1_player2'],
+      ['team2_player1', 'team2_player2'],
+    ] as SlotName[][]
+  ).map((names) =>
+    names
+      .filter((name) => (input.slots[name] ?? '') !== '')
+      .map((name) => resolvePlayerReference(input, name))
+  );
+  const playerError = teams
+    .flat()
+    .find((player) => player && 'error' in player);
+  if (playerError && 'error' in playerError) return playerError;
+  return teams.map((team) => team.filter(isResolvedPlayerReference));
+}
+
 const submitMatchFn = createServerFn({ method: 'POST' })
   .validator((input: SubmitMatchInput) => input)
   .handler(async ({ data }): Promise<SubmitMatchResult> => {
@@ -175,33 +204,17 @@ const submitMatchFn = createServerFn({ method: 'POST' })
       });
     }
 
-    const resolveTeam = (names: SlotName[]) =>
-      names
-        .filter((name) => (data.slots[name] ?? '') !== '')
-        .map((name) => resolvePlayerReference(data, name));
-
-    const team1PlayerRefs = resolveTeam(['team1_player1', 'team1_player2']);
-    const team2PlayerRefs = resolveTeam(['team2_player1', 'team2_player2']);
-
-    const playerError = [...team1PlayerRefs, ...team2PlayerRefs].find(
-      (player) => player && 'error' in player
-    );
-    if (playerError && 'error' in playerError) {
+    const resolved = resolveTeams(data);
+    if ('error' in resolved) {
       return failServerAction(400, {
         status: 'error',
-        message: playerError.error,
+        message: resolved.error,
       });
     }
 
     const teams = [
-      {
-        players: team1PlayerRefs.filter(isResolvedPlayerReference),
-        score: team1Score,
-      },
-      {
-        players: team2PlayerRefs.filter(isResolvedPlayerReference),
-        score: team2Score,
-      },
+      { players: resolved[0], score: team1Score },
+      { players: resolved[1], score: team2Score },
     ];
 
     const apiClientV3 = await requireApiClientV3();
@@ -267,24 +280,96 @@ function LeagueSubmitRoute({
   const queryClient = useQueryClient();
   const search = Route.useSearch();
   const [formMessage, setFormMessage] = useState<string | null>(null);
+  // The typed result is a table game's score: offer to link it.
+  const [offer, setOffer] = useState<{
+    input: SubmitMatchInput;
+    games: TypedResultGame[];
+  } | null>(null);
+
+  const saved = async () => {
+    setFormMessage(null);
+    await queryClient.invalidateQueries({
+      predicate: (query) =>
+        query.queryKey.includes(league.leagueId) ||
+        String(query.queryKey[0]).startsWith('foosball-'),
+    });
+    await router.navigate({
+      href: `/${league.orgSlug}/${league.leagueSlug}`,
+    });
+  };
+  const failed = (message: string) => {
+    setOffer(null);
+    setFormMessage(message);
+  };
 
   const submitMatch = useMutation({
-    mutationFn: (input: SubmitMatchInput) => submitMatchFn({ data: input }),
-    onSuccess: async (result) => {
-      if (result.status === 'error') {
-        setFormMessage(result.message);
-        return;
+    mutationFn: async ({
+      input,
+      asTyped = false,
+    }: {
+      input: SubmitMatchInput;
+      asTyped?: boolean;
+    }) => {
+      if (!asTyped) {
+        // Fresh: the counters may have only just finished the game. A
+        // hardware API error just submits as typed.
+        const tables = await queryClient
+          .fetchQuery({
+            ...unclaimedQuery(league.orgId, league.leagueId),
+            staleTime: 0,
+          })
+          .catch(() => []);
+        const games = tableGamesMatching(
+          tables,
+          input.team1Score,
+          input.team2Score
+        );
+        if (games.length > 0) return { status: 'offer', input, games } as const;
       }
-      setFormMessage(null);
-      await queryClient.invalidateQueries({
-        predicate: (query) => query.queryKey.includes(league.leagueId),
-      });
-      await router.navigate({
-        href: `/${league.orgSlug}/${league.leagueSlug}`,
+      return submitMatchFn({ data: input });
+    },
+    onSuccess: async (result) => {
+      if (result.status === 'offer') return setOffer(result);
+      if (result.status === 'error') return failed(result.message);
+      await saved();
+    },
+    onError: () => failed('Failed to submit match'),
+  });
+
+  // The banner's claim, with the typed players at the ends the score says.
+  const linkGame = useMutation({
+    mutationFn: async ({
+      input,
+      game,
+    }: {
+      input: SubmitMatchInput;
+      game: TypedResultGame;
+    }) => {
+      const teams = resolveTeams(input);
+      if ('error' in teams) return teams;
+      const [atA, atB] = game.team1End === 'A' ? teams : [teams[1], teams[0]];
+      return claimFn({
+        data: {
+          orgId: league.orgId,
+          leagueId: league.leagueId,
+          matchId: game.match.id,
+          request: {
+            teams: [
+              { end: 'A', players: atA },
+              { end: 'B', players: atB },
+            ],
+          },
+        },
       });
     },
-    onError: () => setFormMessage('Failed to submit match'),
+    onSuccess: async (result) => {
+      if (result.error) return failed(result.error);
+      await saved();
+    },
+    onError: () => failed('Failed to save the match'),
   });
+
+  const submitting = submitMatch.isPending || linkGame.isPending;
 
   const page = (
     <>
@@ -308,8 +393,8 @@ function LeagueSubmitRoute({
           league.leagueTeamSize
         )}
         formMessage={formMessage}
-        submitting={submitMatch.isPending}
-        onSubmit={(input) => submitMatch.mutate(input)}
+        submitting={submitting}
+        onSubmit={(input) => submitMatch.mutate({ input })}
         onGoToStep={scrollToStep}
         banner={
           <LiveMatchBanner
@@ -320,6 +405,18 @@ function LeagueSubmitRoute({
           />
         }
       />
+      {/* Shown once the page's "Uploading" overlay has closed, which would
+          otherwise take focus back behind it; that overlay covers the answer. */}
+      {offer && !submitting && (
+        <LinkTableGameDialog
+          games={offer.games}
+          onLink={(game) => linkGame.mutate({ input: offer.input, game })}
+          onDecline={() =>
+            submitMatch.mutate({ input: offer.input, asTyped: true })
+          }
+          onClose={() => setOffer(null)}
+        />
+      )}
     </>
   );
 

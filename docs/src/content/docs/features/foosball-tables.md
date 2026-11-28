@@ -47,6 +47,8 @@ Between games the page also shows who has scanned in with a badge, each in their
 
 **Claiming a match.** Scan the scoreboard's QR code or tap the table's NFC sticker (its permanent `/t/<code>` link). While a finished game still needs players, both open **Submit match** for that table (`/<org>/<league>/submit?table=<table>&match=<match>`). If you aren't signed in, you sign in first and then land on the same screen. The **Submit match** page also shows a banner for every match waiting for players, for example *Table 1: Red 10–7 White, who played?*
 
+If you skip the banner and type the result yourself, **Submit result** checks it against the games the league's tables finished in the last 2 hours. When the score matches one (either team first), it asks *Was this the game on Table 1?*: **Yes, link it** saves your result as that game, with its goals, putting your teams at the ends the score says; **No, submit as typed** saves it as a normal match, and the table's game keeps waiting for players. When several games match, pick yours. Closing the question saves nothing.
+
 The screen shows the table's score, which you can't edit, and asks who played. Put each player under their team (*Red team*, *White team*):
 
 - Tap a name under a score to add that player: **Me** first, then the people you recently played with.

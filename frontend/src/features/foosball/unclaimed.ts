@@ -1,6 +1,6 @@
 import { createServerFn } from '@tanstack/react-start';
 import { requireApiClientV3 } from '@/lib/server/apiClientV3';
-import type { TableMatchResponse, TableResponse } from './api';
+import type { TableEnd, TableMatchResponse, TableResponse } from './api';
 
 export interface TableWithUnclaimed {
   table: TableResponse;
@@ -25,3 +25,52 @@ export const listTablesWithUnclaimedFn = createServerFn({ method: 'GET' })
         }));
     }
   );
+
+/** Shared by the banner and the typed-result check, so they read one cache. */
+export const unclaimedQuery = (orgId: string, leagueId: string) => ({
+  queryKey: ['foosball-unclaimed', leagueId],
+  queryFn: () => listTablesWithUnclaimedFn({ data: { orgId, leagueId } }),
+  retry: false,
+});
+
+/** How long after a table game ends a typed result can still be its result. */
+export const TYPED_RESULT_WINDOW_MS = 2 * 3_600_000;
+
+export interface TypedResultGame {
+  table: TableResponse;
+  match: TableMatchResponse;
+  /** The end the submit form's team 1 played at. */
+  team1End: TableEnd;
+}
+
+/**
+ * Unclaimed table games a result typed on Submit could be: the same score,
+ * either way round (that also says which end each team played), ended within
+ * the window. Newest first. A tie can't say who played where, so it never
+ * matches.
+ */
+export function tableGamesMatching(
+  tables: TableWithUnclaimed[],
+  team1Score: number,
+  team2Score: number,
+  now = Date.now()
+): TypedResultGame[] {
+  if (team1Score === team2Score) return [];
+  return tables
+    .flatMap(({ table, unclaimed }) =>
+      unclaimed.flatMap((match): TypedResultGame[] => {
+        const ended = Date.parse(match.endedAt ?? match.startedAt);
+        if (now - ended > TYPED_RESULT_WINDOW_MS) return [];
+        if (match.scoreA === team1Score && match.scoreB === team2Score)
+          return [{ table, match, team1End: 'A' }];
+        if (match.scoreA === team2Score && match.scoreB === team1Score)
+          return [{ table, match, team1End: 'B' }];
+        return [];
+      })
+    )
+    .sort(
+      (a, b) =>
+        Date.parse(b.match.endedAt ?? b.match.startedAt) -
+        Date.parse(a.match.endedAt ?? a.match.startedAt)
+    );
+}
