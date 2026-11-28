@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { TYPED_RESULT_WINDOW_MS, tableGamesMatching } from './unclaimed';
+import type { TableMatchResponse, TableResponse } from './api';
+import type { TableWithUnclaimed } from './unclaimed';
+
+const NOW = Date.parse('2026-11-04T12:00:00Z');
+const ago = (ms: number) => new Date(NOW - ms).toISOString();
+
+const table = (id: string) => ({ id, name: id }) as TableResponse;
+const game = (id: string, scoreA: number, scoreB: number, endedMsAgo: number) =>
+  ({
+    id,
+    scoreA,
+    scoreB,
+    startedAt: ago(endedMsAgo + 600_000),
+    endedAt: ago(endedMsAgo),
+  }) as TableMatchResponse;
+
+const tables = (
+  ...entries: [string, TableMatchResponse[]][]
+): TableWithUnclaimed[] =>
+  entries.map(([id, unclaimed]) => ({ table: table(id), unclaimed }));
+
+const ids = (list: TableWithUnclaimed[], s1: number, s2: number) =>
+  tableGamesMatching(list, s1, s2, NOW).map((g) => [g.match.id, g.team1End]);
+
+describe('tableGamesMatching', () => {
+  it('matches the score either way round, which places team 1', () => {
+    const list = tables(['t1', [game('m1', 10, 7, 60_000)]]);
+    expect(ids(list, 10, 7)).toEqual([['m1', 'A']]);
+    expect(ids(list, 7, 10)).toEqual([['m1', 'B']]);
+  });
+
+  it('ignores another score', () => {
+    expect(ids(tables(['t1', [game('m1', 10, 7, 60_000)]]), 10, 6)).toEqual([]);
+  });
+
+  it('only matches games that ended within the window', () => {
+    const list = tables([
+      't1',
+      [
+        game('in', 10, 7, TYPED_RESULT_WINDOW_MS),
+        game('out', 10, 7, TYPED_RESULT_WINDOW_MS + 1),
+      ],
+    ]);
+    expect(ids(list, 10, 7)).toEqual([['in', 'A']]);
+  });
+
+  it('offers every candidate across tables, newest first', () => {
+    const list = tables(
+      ['t1', [game('older', 10, 7, 30 * 60_000)]],
+      ['t2', [game('newer', 7, 10, 2 * 60_000)]]
+    );
+    expect(ids(list, 10, 7)).toEqual([
+      ['newer', 'B'],
+      ['older', 'A'],
+    ]);
+  });
+
+  it('never matches a tie: it cannot say who played where', () => {
+    expect(ids(tables(['t1', [game('m1', 5, 5, 60_000)]]), 5, 5)).toEqual([]);
+  });
+});
