@@ -417,11 +417,6 @@ public class TableMatchService(
 
         var table = await dbContext.FoosballTables.AsNoTracking().FirstAsync(t => t.Id == tableId);
         var match = await CurrentMatchAsync(tableId, track: false);
-        if (match?.Status == TableMatchStatus.Discarded)
-        {
-            match = null;
-        }
-
         var roster = await LoadRosterViewAsync(table, match);
         return new ScoreboardStateResponse
         {
@@ -830,7 +825,7 @@ public class TableMatchService(
 
     /// <summary>The line-up can change: the lobby, or teams made (a 0:0 linked match).</summary>
     private static bool RosterEditable(TableMatch? match) =>
-        match is null or { Status: TableMatchStatus.Discarded } || match is { Status: TableMatchStatus.Live } && !IsStarted(match);
+        match is null || match is { Status: TableMatchStatus.Live } && !IsStarted(match);
 
     private static bool IsOver(TableMatch? match) =>
         match is { Status: TableMatchStatus.Finished or TableMatchStatus.Submitted };
@@ -1235,9 +1230,7 @@ public class TableMatchService(
         {
             Table = await HardwareMapping.MapTableAsync(dbContext, configuration, table),
             Version = table.StateVersion,
-            Match = match is null || match.Status == TableMatchStatus.Discarded
-                ? null
-                : await MapTableMatchAsync(table, match),
+            Match = match is null ? null : await MapTableMatchAsync(table, match),
             PreviousMatch = await PreviousMatchAsync(tableId),
             Roster = await LoadRosterViewAsync(table, match) is { } roster
                 ? new TableRosterResponse
@@ -1522,9 +1515,7 @@ public class TableMatchService(
         {
             // The latest game; when the board has moved on to the lobby, the latest one still to claim.
             var current = await CurrentMatchAsync(table.Id, track: false);
-            target = current is { Status: TableMatchStatus.Live or TableMatchStatus.Finished or TableMatchStatus.Submitted }
-                ? current
-                : await dbContext.TableMatches.AsNoTracking()
+            target = current ?? await dbContext.TableMatches.AsNoTracking()
                     .Where(m => m.TableId == table.Id && m.Status == TableMatchStatus.Finished && m.ActiveMatchId == null &&
                                 m.EndedAt >= now - ClaimWindow)
                     .OrderByDescending(m => m.EndedAt)
@@ -1725,6 +1716,7 @@ public class TableMatchService(
         return result;
     }
 
+    /// <summary>The table's newest match; null in the lobby (none yet, or the newest was discarded).</summary>
     private async Task<TableMatch?> CurrentMatchAsync(Guid tableId, bool track = true)
     {
         var query = dbContext.TableMatches
@@ -1732,7 +1724,8 @@ public class TableMatchService(
             .Where(m => m.TableId == tableId)
             .OrderByDescending(m => m.StartedAt)
             .ThenByDescending(m => m.CreatedAt);
-        return await (track ? query : query.AsNoTracking()).FirstOrDefaultAsync();
+        var match = await (track ? query : query.AsNoTracking()).FirstOrDefaultAsync();
+        return match is { Status: TableMatchStatus.Discarded } ? null : match;
     }
 
     private TableMatch StartMatch(FoosballTable table, DateTimeOffset startedAt)
