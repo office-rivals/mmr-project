@@ -67,6 +67,99 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
     }
 
     [Fact]
+    public async Task DeviceAuth_ADeviceActsOnlyAsItself()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        var goalB = await ClaimAsync(t, DeviceRole.Goal, TableEnd.B);
+        var board = await ClaimAsync(t, DeviceRole.Scoreboard, TableEnd.A);
+
+        // Its own credentials on another device's routes.
+        var status = new { device_id = goalB.Id, role = "goal", reason = "heartbeat", battery_mv = 3900, firmware_version = "0.1.0", low_batt = false };
+        var action = new { type = "new_game", expected_version = 0, save = true };
+        foreach (var other in new[]
+                 {
+                     DeviceSend(goalA, t, HttpMethod.Get, $"devices/{goalB.Id}/config"),
+                     DeviceSend(goalA, t, HttpMethod.Post, $"devices/{goalB.Id}/status", status),
+                     DeviceSend(goalA, t, HttpMethod.Get, $"devices/{board.Id}/scoreboard"),
+                     DeviceSend(goalA, t, HttpMethod.Post, $"devices/{board.Id}/scoreboard/actions", action),
+                 })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, (await other).StatusCode);
+        }
+
+        // Another device's event: dropped for good, and nothing is scored.
+        var goal = await DeviceSend(goalA, t, HttpMethod.Post, "goal-events", new
+        {
+            event_id = $"{goalB.Id}-0000beef-1", device_id = goalB.Id, seq = 1, occurred_at = DateTimeOffset.UtcNow,
+            uptime_ms = 1000, table_id = t.TableId.ToString(), goal = "B", battery_mv = 3900, firmware_version = "0.1.0",
+        });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, goal.StatusCode);
+        var undo = await DeviceSend(goalA, t, HttpMethod.Post, "undo-events", new
+        {
+            event_id = $"{goalB.Id}-0000beef-2", device_id = goalB.Id, seq = 2, undoes_event_id = $"{goalB.Id}-0000beef-1",
+        });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, undo.StatusCode);
+        Assert.Null((await GetBoard(board, t)).Match);
+    }
+
+    [Fact]
+    public async Task DeviceAuth_EnrollingIntoAnotherOrganization_DropsTheOldAssignment()
+    {
+        var t = await SetupTableAsync();
+        var device = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        var (org2, token2) = await SetupOtherOrganizationAsync();
+        // Pre-registered with an assignment and no secret yet (as a seed does): its next request enrols it.
+        using (var scope = Factory.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ApiDbContext>().Devices.Where(d => d.HardwareId == device.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.SecretHash, (byte[]?)null));
+        }
+
+        Assert.Equal(HttpStatusCode.NotFound, (await GetConfig(device, token2)).StatusCode);
+        AuthenticateAs("owner2");
+        var moved = Assert.Single((await ReadJsonAsync<List<DeviceResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{org2.Id}/admin/devices")))!);
+        Assert.Equal((device.Id, false, null, null, null),
+            (moved.DeviceId, moved.Claimed, moved.Role, moved.TableId, moved.End));
+        AuthenticateAs("owner");
+        Assert.Empty((await ReadJsonAsync<List<DeviceResponse>>(await Client.GetAsync($"{t.Admin}/devices")))!);
+    }
+
+    [Fact]
+    public async Task AdminDeviceEndpoints_DontReachAnotherOrganizationsDevice()
+    {
+        var t = await SetupTableAsync();
+        var (_, token2) = await SetupOtherOrganizationAsync();
+        var device = TestDevice.New();
+        Assert.Equal(HttpStatusCode.NotFound, (await GetConfig(device, token2)).StatusCode);
+
+        AuthenticateAs("owner");
+        var path = $"{t.Admin}/devices/{device.Id}";
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.PutAsJsonAsync(path,
+            new AssignDeviceRequest { Role = DeviceRole.Goal, TableId = t.TableId, End = TableEnd.A })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Client.PostAsync($"{path}/reset", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await Client.PutAsJsonAsync($"{path}/beam-config", new BeamConfig { CheckS = 60 })).StatusCode);
+        // Still enrolled over there and unclaimed: a reset or a claim here would answer 401 or 200.
+        Assert.Equal(HttpStatusCode.NotFound, (await GetConfig(device, null)).StatusCode);
+    }
+
+    [Fact]
+    public async Task EnrolmentToken_IsForTheOwnerOnly()
+    {
+        var t = await SetupTableAsync();
+        await SeedTestUser(t.Org.Id, t.League.Id, "mod", "mod@test.com", OrganizationRole.Moderator);
+        AuthenticateAs("mod");
+        var path = $"{t.Admin}/device-enrolment-token";
+        Assert.Equal(HttpStatusCode.Forbidden, (await Client.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Client.PostAsync(path, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Client.DeleteAsync(path)).StatusCode);
+        // The owner's token is untouched: it still enrols a device.
+        Assert.Equal(HttpStatusCode.NotFound, (await GetConfig(TestDevice.New(), t.Token)).StatusCode);
+    }
+
+    [Fact]
     public async Task Config_ReturnsAssignment()
     {
         var t = await SetupTableAsync();
@@ -714,6 +807,81 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         Assert.Equal((HttpStatusCode.OK, t.League.Id), (rated.StatusCode, (await ReadJsonAsync<MatchResponse>(rated))!.LeagueId));
         var moved = await Client.PutAsJsonAsync(table, new UpsertTableRequest { Name = "Table 1", LeagueId = other.Id });
         Assert.Equal(other.Id, (await ReadJsonAsync<TableResponse>(moved))!.LeagueId);
+    }
+
+    [Fact]
+    public async Task Claim_IsRefusedOnceTheClaimWindowHasPassed()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        for (var seq = 1; seq <= 10; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        using (var scope = Factory.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ApiDbContext>().TableMatches.Where(m => m.TableId == t.TableId)
+                .ExecuteUpdateAsync(s => s.SetProperty(m => m.EndedAt, m => m.EndedAt!.Value.AddDays(-8)));
+        }
+
+        var live = (await ReadJsonAsync<LiveTableResponse>(await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/tables/{t.TableId}/live")))!;
+        var players = await SeedPlayersAsync(t, "a1", "a2", "b1", "b2");
+        var claim = await Client.PostAsJsonAsync(
+            $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/table-matches/{live.Match!.Id}/claim",
+            new ClaimTableMatchRequest
+            {
+                Teams =
+                [
+                    new ClaimTableMatchTeamRequest { End = TableEnd.A, Players = [players[0], players[1]] },
+                    new ClaimTableMatchTeamRequest { End = TableEnd.B, Players = [players[2], players[3]] },
+                ],
+            });
+        Assert.Equal(HttpStatusCode.BadRequest, claim.StatusCode);
+        Assert.Empty((await ReadJsonAsync<List<MatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/matches")))!);
+    }
+
+    [Fact]
+    public async Task LinkTable_RefusesATableOfAnotherLeague()
+    {
+        var t = await SetupTableAsync();
+        var other = await CreateLeague(t.Org.Id, "Other", "other", teamSize: 2, winningScore: 10);
+        await CreateSeason(t.Org.Id, other.Id);
+        var activeMatch = await CreateActiveMatchAsync(t);
+        AuthenticateAs("owner");
+        var table2 = (await ReadJsonAsync<TableResponse>(await Client.PostAsJsonAsync($"{t.Admin}/tables",
+            new UpsertTableRequest { Name = "Table 2", LeagueId = other.Id })))!;
+
+        AuthenticateAs("p1");
+        var link = await Client.PostAsJsonAsync(
+            $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/active-matches/{activeMatch.Id}/link-table",
+            new LinkTableRequest { TableId = table2.Id, TeamIndexAtEndA = 0 });
+        Assert.Equal(HttpStatusCode.BadRequest, link.StatusCode);
+        AuthenticateAs("owner");
+        Assert.Null((await ReadJsonAsync<LiveTableResponse>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/tables/{table2.Id}/live")))!.Match);
+    }
+
+    [Fact]
+    public async Task NewGame_CantTouchAnotherOrganizationsTable()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        await PostGoal(goalA, t, 1);
+        var live = $"api/v3/organizations/{t.Org.Id}/tables/{t.TableId}/live";
+        var version = (await ReadJsonAsync<LiveTableResponse>(await Client.GetAsync(live)))!.Version;
+
+        var (org2, _) = await SetupOtherOrganizationAsync();
+        AuthenticateAs("owner2");
+        var response = await Client.PostAsJsonAsync($"api/v3/organizations/{org2.Id}/tables/{t.TableId}/new-game",
+            new TableNewGameRequest { Save = false, ExpectedVersion = version });
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+
+        // The 404 alone would hide a discard that went through: the game is still on.
+        AuthenticateAs("owner");
+        var after = (await ReadJsonAsync<LiveTableResponse>(await Client.GetAsync(live)))!;
+        Assert.Equal((TableMatchStatus.Live, 1), (after.Match!.Status, after.Match.ScoreB));
     }
 
     [Fact]
@@ -2294,6 +2462,18 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var table = await ReadJsonAsync<TableResponse>(created);
         return new TestTable(org, league, table!.Id, token);
+    }
+
+    /// <summary>A second organization, with its own owner ("owner2") and enrolment token.</summary>
+    private async Task<(Organization Org, string Token)> SetupOtherOrganizationAsync()
+    {
+        var org = await CreateOrganization("Elsewhere", "elsewhere");
+        var league = await CreateLeague(org.Id, "Foosball", "foosball2");
+        await SeedTestUser(org.Id, league.Id, "owner2", "owner2@test.com", OrganizationRole.Owner);
+        AuthenticateAs("owner2");
+        var response = await Client.PostAsync($"api/v3/organizations/{org.Id}/admin/device-enrolment-token", null);
+        AuthenticateAs("owner");
+        return (org, (await ReadJsonAsync<EnrolmentTokenResponse>(response))!.Token);
     }
 
     private async Task<string> RotateTokenAsync(Guid orgId)
