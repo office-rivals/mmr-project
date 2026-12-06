@@ -26,6 +26,7 @@ import {
   DeviceAttentionChip,
   DeviceProblemChip,
   deviceProblems,
+  unassignedDevices,
 } from '@/features/foosball/device-health';
 import { LastSeen } from '@/features/foosball/last-seen';
 import { OccupancyBadge } from '@/features/foosball/occupancy';
@@ -329,11 +330,7 @@ function AdminHardwarePage() {
     <ActionMessage result={result?.scope === scope ? result : null} />
   );
 
-  // Freshly woken devices first: a goal counter has no screen, so "the one
-  // that just checked in" is how an admin finds it.
-  const unclaimed = devices
-    .filter((d) => !d.claimed)
-    .sort((a, b) => (b.lastSeenAt ?? '').localeCompare(a.lastSeenAt ?? ''));
+  const unclaimed = unassignedDevices(devices, tables);
 
   return (
     <div className="space-y-6">
@@ -388,7 +385,12 @@ function AdminHardwarePage() {
         </CardHeader>
         <CardContent className="space-y-3">
           {unclaimed.map((device) => (
-            <div key={device.deviceId} className="space-y-2">
+            <div
+              key={device.deviceId}
+              // The overview's "needs attention" link lands here too.
+              id={`device-${device.deviceId}`}
+              className="scroll-mt-20 space-y-2"
+            >
               <DeviceRow
                 device={device}
                 tables={tables}
@@ -989,6 +991,7 @@ function DeviceRow({
         <code className="block font-mono">{id}</code>
         <span className="text-muted-foreground">
           <LastSeen at={device.lastSeenAt} /> · {formatVolts(device.batteryMv)}
+          {device.claimed && ' · its table was deleted'}
         </span>
       </div>
       <div className="space-y-1">

@@ -69,6 +69,20 @@ export function deviceProblems(
   return problems;
 }
 
+/**
+ * The devices no table card shows, so each can be claimed: the unclaimed
+ * ones, and those still claimed for a table that was deleted. Freshly woken
+ * first: a goal counter has no screen, so "the one that just checked in" is
+ * how an admin finds it.
+ */
+export const unassignedDevices = (
+  devices: DeviceResponse[],
+  tables: Pick<TableResponse, 'id'>[]
+) =>
+  devices
+    .filter((d) => !d.claimed || !tables.some((t) => t.id === d.tableId))
+    .sort((a, b) => (b.lastSeenAt ?? '').localeCompare(a.lastSeenAt ?? ''));
+
 const tone = (severe: boolean) =>
   severe
     ? 'border-destructive/30 bg-destructive/10 text-destructive'

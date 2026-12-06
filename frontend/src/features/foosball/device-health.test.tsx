@@ -1,6 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { DeviceAttentionChip, deviceProblems } from './device-health';
+import {
+  DeviceAttentionChip,
+  deviceProblems,
+  unassignedDevices,
+} from './device-health';
 import type { BeamStatus, DeviceResponse } from './api';
 
 const now = Date.parse('2026-10-16T12:00:00Z');
@@ -69,4 +73,20 @@ it('counts the devices that need attention on a table', () => {
   expect(
     html([seen({ lowBatt: true }), seen({ lowBatt: true }), seen()])
   ).toContain('2 devices need attention');
+});
+
+it('lists the devices no table card shows, freshly woken first', () => {
+  const devices = [
+    device({ deviceId: 'at-table' }),
+    device({ deviceId: 'new', claimed: false, tableId: null }),
+    // Its table was deleted: the API keeps it claimed, with no table.
+    device({
+      deviceId: 'table-gone',
+      tableId: null,
+      lastSeenAt: '2026-10-16T11:30:00Z',
+    }),
+  ];
+  expect(
+    unassignedDevices(devices, [{ id: 't1' }]).map((d) => d.deviceId)
+  ).toEqual(['table-gone', 'new']);
 });
