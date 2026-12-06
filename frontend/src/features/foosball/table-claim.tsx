@@ -24,6 +24,25 @@ interface TableClaimData {
   match: TableMatchResponse | null;
 }
 
+/**
+ * Why there is no claim form, or null when there is one. Only a load that
+ * left no data is an error: a failed refetch keeps what was loaded, and the
+ * half-filled form with it.
+ */
+export function claimFallback(
+  data: TableClaimData | undefined,
+  leagueId: string
+): string | null {
+  if (!data) return 'Could not load that table.';
+  const { table } = data.live;
+  // A table's games are rated in the table's own league only.
+  if (table.leagueId !== leagueId)
+    return `${table.name} belongs to another league: its games are saved there.`;
+  if (!data.match)
+    return `No game at ${table.name} is waiting to be saved. It may already be saved, or too old to claim.`;
+  return null;
+}
+
 const loadTableClaimFn = createServerFn({ method: 'GET' })
   .validator(
     (input: { orgId: string; tableId: string; matchId?: string }) => input
@@ -96,11 +115,15 @@ export function TableClaim({
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
 
-  const { data, isPending, isError } = useQuery({
+  // Loaded once per visit: a refetch on focus could swap the game under a
+  // half-filled form (the table's next game, when the link names no match).
+  const { data, isPending } = useQuery({
     queryKey: ['foosball-claim', tableId, matchId],
     queryFn: () =>
       loadTableClaimFn({ data: { orgId: league.orgId, tableId, matchId } }),
     retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
   });
 
   const claim = useMutation({
@@ -135,19 +158,11 @@ export function TableClaim({
     );
   }
 
-  // A table's games are rated in the table's own league only.
-  const otherLeague = !isError && data.live.table.leagueId !== league.leagueId;
-  if (isError || otherLeague || !data.match) {
+  const why = claimFallback(data, league.leagueId);
+  if (why || !data?.match) {
     return (
       <div className="flex flex-col gap-6">
-        <Alert>
-          {isError
-            ? 'Could not load that table.'
-            : otherLeague
-              ? `${data.live.table.name} belongs to another league: its games are saved there.`
-              : `No game at ${data.live.table.name} is waiting to be saved. It may already be saved, or too old to claim.`}{' '}
-          You can still enter a match below.
-        </Alert>
+        <Alert>{why} You can still enter a match below.</Alert>
         {fallback}
       </div>
     );
