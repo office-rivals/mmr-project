@@ -111,11 +111,24 @@ test('a game counted by the goal counters is followed live and saved', async ({
   await yellow.goal();
   await expect(score).toContainText(/Blue\s*1\s*:\s*Yellow\s*2/);
 
+  // New game acts on the score it was opened on: after a goal lands behind
+  // the open dialog, "Throw it away" is refused and the game goes on.
+  await page.getByRole('button', { name: 'New game' }).click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByRole('button', { name: 'Save 1 : 2' })).toBeVisible();
+  await yellow.goal();
+  await expect(score).toContainText(/Blue\s*1\s*:\s*Yellow\s*3/);
+  await sheet.getByRole('button', { name: 'Throw it away' }).click();
+  await expect(
+    page.getByText('The score changed, check it and try again.')
+  ).toBeVisible();
+  await expect(score).toContainText(/Blue\s*1\s*:\s*Yellow\s*3/);
+
   // Yellow reaches the league's winning score: the game finishes and waits
   // to be claimed.
   await blue.goal();
   await blue.goal();
-  for (let i = 0; i < 8; i++) await yellow.goal();
+  for (let i = 0; i < 7; i++) await yellow.goal();
   const finished = page.getByRole('link', { name: /Blue 3 – Yellow 10/ });
   await expect(finished).toBeVisible();
 

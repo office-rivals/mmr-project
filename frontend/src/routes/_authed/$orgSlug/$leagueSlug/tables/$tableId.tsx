@@ -258,7 +258,10 @@ function TablePage() {
   const { formatTime } = useLocaleFormatters();
   const ids = { orgId: league.orgId, leagueId: league.leagueId, tableId };
   const [error, setError] = useState<string | null>(null);
-  const [confirmNewGame, setConfirmNewGame] = useState(false);
+  // The answer New game was pressed on. The dialog shows and sends that one,
+  // so a later poll can't change which game or score it acts on: the API
+  // refuses the version once anything at the table has moved.
+  const [confirming, setConfirming] = useState<LiveTableResponse | null>(null);
   const [undone, setUndone] = useState<{ text: string; until: number }>();
   const now = useNow();
 
@@ -320,10 +323,10 @@ function TablePage() {
   }, [live.version]);
 
   const newGame = useMutation({
-    mutationFn: (save: boolean) =>
-      newGameFn({ data: { ...ids, save, expectedVersion: live.version } }),
+    mutationFn: ({ save, version }: { save: boolean; version: number }) =>
+      newGameFn({ data: { ...ids, save, expectedVersion: version } }),
     onSuccess: (result) => {
-      setConfirmNewGame(false);
+      setConfirming(null);
       setError(result.error ?? null);
       if (result.live) queryClient.setQueryData(liveKey, result.live);
     },
@@ -431,13 +434,16 @@ function TablePage() {
         <Button
           variant="ghost"
           disabled={newGame.isPending || stale}
-          onClick={() => setConfirmNewGame(true)}
+          onClick={() => setConfirming(live)}
         >
           New game
         </Button>
       )}
 
-      <Dialog open={confirmNewGame} onOpenChange={setConfirmNewGame}>
+      <Dialog
+        open={!!confirming}
+        onOpenChange={(open) => !open && setConfirming(null)}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>New game</DialogTitle>
@@ -445,22 +451,27 @@ function TablePage() {
               Keep this game so it can be rated, or throw it away.
             </DialogDescription>
           </DialogHeader>
-          {match && (
+          {confirming?.match && (
             <DialogFooter className="gap-2">
               <Button
                 disabled={newGame.isPending}
-                onClick={() => newGame.mutate(true)}
+                onClick={() =>
+                  newGame.mutate({ save: true, version: confirming.version })
+                }
               >
-                Save {ends.map((end) => scoreOf(match, end)).join(' : ')}
+                Save{' '}
+                {ends.map((end) => scoreOf(confirming.match!, end)).join(' : ')}
               </Button>
               <Button
                 variant="destructive"
                 disabled={newGame.isPending}
-                onClick={() => newGame.mutate(false)}
+                onClick={() =>
+                  newGame.mutate({ save: false, version: confirming.version })
+                }
               >
                 Throw it away
               </Button>
-              <Button variant="ghost" onClick={() => setConfirmNewGame(false)}>
+              <Button variant="ghost" onClick={() => setConfirming(null)}>
                 Cancel
               </Button>
             </DialogFooter>
