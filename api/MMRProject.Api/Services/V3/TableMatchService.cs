@@ -278,9 +278,14 @@ public class TableMatchService(
         {
             match = ClearlyBefore(current.StartedAt) ? await EarlierMatchAsync(table.Id, goal.OccurredAt!.Value, now) : current;
         }
+        else if (ClearlyBefore(now))
+        {
+            match = await EarlierMatchAsync(table.Id, goal.OccurredAt!.Value, now);
+        }
         else
         {
-            match = ClearlyBefore(now) ? await EarlierMatchAsync(table.Id, goal.OccurredAt!.Value, now) : StartMatch(table, now);
+            await ReleaseAbandonedAsync(current);
+            match = StartMatch(table, now);
         }
 
         if (match is null)
@@ -691,6 +696,20 @@ public class TableMatchService(
         }
 
         return (leagueId, teams, indexAtEndA);
+    }
+
+    /// <summary>
+    /// The table moves on from <paramref name="previous"/> without anyone settling it on the board: a goal
+    /// starts the next game, or a match is linked in the app. A finished game then gives up the table's own
+    /// active match, which nothing else would remove (its players couldn't queue again); one waiting for its
+    /// auto-submit keeps it for that.
+    /// </summary>
+    private async Task ReleaseAbandonedAsync(TableMatch? previous)
+    {
+        if (previous is { Status: TableMatchStatus.Finished, AutoSubmitAt: null })
+        {
+            await DropOwnedActiveMatchAsync(previous);
+        }
     }
 
     private async Task DropOwnedActiveMatchAsync(TableMatch match)
@@ -1380,6 +1399,12 @@ public class TableMatchService(
             }
             else
             {
+                // Unless it is that game's own match being linked again.
+                if (match?.ActiveMatchId != activeMatchId)
+                {
+                    await ReleaseAbandonedAsync(match);
+                }
+
                 match = StartMatch(table, now);
             }
 
@@ -1566,6 +1591,12 @@ public class TableMatchService(
                     }
 
                     match.AutoSubmitAt = invalid ? null : DateTimeOffset.UtcNow + TimeSpan.FromMinutes(1);
+                    // Left to the players only while it is the game on the board; nobody confirms an earlier one.
+                    if (invalid && (await CurrentMatchAsync(candidate.TableId))?.Id != match.Id)
+                    {
+                        await DropOwnedActiveMatchAsync(match);
+                    }
+
                     return (0, true);
                 });
             }

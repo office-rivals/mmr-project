@@ -34,7 +34,8 @@ public interface IHardwareAdminService
 public class HardwareAdminService(
     ApiDbContext dbContext,
     IConfiguration configuration,
-    ITableMatchService tableMatchService) : IHardwareAdminService
+    ITableMatchService tableMatchService,
+    IV3MatchMakingService matchMakingService) : IHardwareAdminService
 {
     public async Task<List<TableResponse>> ListTablesAsync(Guid orgId)
     {
@@ -100,14 +101,23 @@ public class HardwareAdminService(
         return await HardwareMapping.MapTableAsync(dbContext, configuration, table);
     }
 
-    public async Task DeleteTableAsync(Guid orgId, Guid tableId)
-    {
-        var table = await FindTableAsync(orgId, tableId);
-        await dbContext.Devices.Where(d => d.TableId == tableId)
-            .ExecuteUpdateAsync(s => s.SetProperty(d => d.ConfigVersion, d => d.ConfigVersion + 1));
-        dbContext.FoosballTables.Remove(table);
-        await dbContext.SaveChangesAsync();
-    }
+    public Task DeleteTableAsync(Guid orgId, Guid tableId) =>
+        ChangeTableAsync(orgId, tableId, async table =>
+        {
+            await dbContext.Devices.Where(d => d.TableId == tableId)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.ConfigVersion, d => d.ConfigVersion + 1));
+            // Its games go with it. The active matches it made for them would stay, and keep their players
+            // out of the queue.
+            var ownedActiveMatches = await dbContext.TableMatches
+                .Where(m => m.TableId == tableId && m.OwnsActiveMatch && m.ActiveMatchId != null)
+                .Select(m => m.ActiveMatchId!.Value).Distinct().ToListAsync();
+            foreach (var activeMatchId in ownedActiveMatches)
+            {
+                await matchMakingService.DeleteActiveMatchAsync(activeMatchId);
+            }
+
+            dbContext.FoosballTables.Remove(table);
+        });
 
     public async Task<List<DeviceResponse>> ListDevicesAsync(Guid orgId)
     {

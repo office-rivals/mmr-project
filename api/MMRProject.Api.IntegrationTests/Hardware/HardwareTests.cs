@@ -1501,6 +1501,80 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
     }
 
     [Fact]
+    public async Task ScanIn_AnAbandonedGame_GivesUpItsActiveMatch_WhenTheNextOneStarts()
+    {
+        var (t, board, goalA, cards) = await SetupLobbyAsync();
+        await FillLobbyAsync(board, t, cards[..4]);
+        await GenerateAsync(board, t);
+        for (var seq = 1; seq <= 3; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        // The players walk away at 0 : 3. The idle timeout keeps their teams, in case they confirm it.
+        await AgeLiveMatchesAsync(TimeSpan.FromHours(1));
+        using (var scope = Factory.Services.CreateScope())
+        {
+            Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<ITableMatchService>().CloseStaleMatchesAsync());
+        }
+
+        Assert.Single(await ListActiveMatchesAsync(t));
+
+        // The next people just start playing: the old game is unlinked (claimable), its players free to queue.
+        Assert.Equal(HttpStatusCode.Created, (await PostGoal(goalA, t, 4)).StatusCode);
+        Assert.Empty(await ListActiveMatchesAsync(t));
+        AuthenticateAs("p1");
+        Assert.True((await Client.PostAsync($"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/queue", null)).IsSuccessStatusCode);
+        AuthenticateAs("owner");
+        Assert.Equal(3, Assert.Single((await ReadJsonAsync<List<TableMatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/table-matches")))!).ScoreB);
+    }
+
+    [Fact]
+    public async Task ScanIn_AWonGameLeftBehind_KeepsItsActiveMatchOnlyForTheAutoSubmit()
+    {
+        var (t, board, goalA, cards) = await SetupLobbyAsync();
+        await FillLobbyAsync(board, t, cards[..4]);
+        await GenerateAsync(board, t);
+        for (var seq = 1; seq <= 10; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        // The next game starts inside the countdown: the won one is still rated by itself.
+        var won = (await GetBoard(board, t)).Match!.Id;
+        await PostGoal(goalA, t, 11);
+        Assert.Single(await ListActiveMatchesAsync(t));
+
+        // Unless its result can't be: nobody is at the board to confirm it, so it is unlinked instead.
+        using (var scope = Factory.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ApiDbContext>().TableMatches.Where(m => m.Id == Guid.Parse(won))
+                .ExecuteUpdateAsync(s => s.SetProperty(m => m.ScoreB, 11));
+        }
+
+        await DueNowAsync();
+        Assert.Equal(0, await SubmitDueAsync());
+        Assert.Empty(await ListActiveMatchesAsync(t));
+        Assert.Equal(won, Assert.Single((await ReadJsonAsync<List<TableMatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/table-matches")))!).Id.ToString());
+    }
+
+    [Fact]
+    public async Task DeletingATable_DeletesTheActiveMatchesItMade()
+    {
+        var (t, board, goalA, cards) = await SetupLobbyAsync();
+        await FillLobbyAsync(board, t, cards[..4]);
+        await GenerateAsync(board, t);
+        await PostGoal(goalA, t, 1);
+        Assert.Single(await ListActiveMatchesAsync(t));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync($"{t.Admin}/tables/{t.TableId}")).StatusCode);
+        Assert.Empty(await ListActiveMatchesAsync(t));
+        Assert.Equal(HttpStatusCode.NotFound, (await GetConfig(goalA, t.Token)).StatusCode);
+    }
+
+    [Fact]
     public async Task ScanIn_AnIdleLobbyIsCleared()
     {
         var (t, board, _, cards) = await SetupLobbyAsync();
