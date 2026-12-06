@@ -52,16 +52,22 @@ export const ambientPanelUrl = (grafanaUrl: string, deviceId: string) =>
 
 const ua = (value: number) => `${+value.toFixed(value < 10 ? 2 : 0)} µA`;
 
+// The status is the device's own JSON, stored as sent: the type is a promise
+// the firmware makes, not something the API checked.
+const isNumber = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
+
 /**
  * "lit 73 µA · ambient 0.4 µA · ball 1.2 µA · margin 6.1× · mode A". A
- * reading the counter hasn't taken this wake (null) is left out.
+ * reading the counter hasn't taken this wake (null), or sent as anything
+ * but a number, is left out.
  */
 export function beamReadings(beam: BeamStatus) {
   return [
-    beam.lit1_ua != null && `lit ${ua(beam.lit1_ua)}`,
-    beam.amb_ua != null && `ambient ${ua(beam.amb_ua)}`,
-    beam.ball_ua != null && `ball ${ua(beam.ball_ua)}`,
-    beam.margin != null && `margin ${+beam.margin.toFixed(1)}×`,
+    isNumber(beam.lit1_ua) && `lit ${ua(beam.lit1_ua)}`,
+    isNumber(beam.amb_ua) && `ambient ${ua(beam.amb_ua)}`,
+    isNumber(beam.ball_ua) && `ball ${ua(beam.ball_ua)}`,
+    isNumber(beam.margin) && `margin ${+beam.margin.toFixed(1)}×`,
     `mode ${BEAM_MODES[beam.mode]?.split(' ')[0] ?? beam.mode}`,
   ]
     .filter(Boolean)
@@ -79,10 +85,13 @@ export function BeamHealthBadge({
   if (!beam) return null;
   // An unknown future state shows as a warning, never as OK.
   const health = BEAM_HEALTH[beam.health] ?? { text: `Beam: ${beam.health}` };
+  const checked =
+    statusAt && isNumber(beam.checked_s)
+      ? new Date(Date.parse(statusAt) - beam.checked_s * 1000)
+      : null;
+  // An absurd checked_s is no date at all.
   const checkedAt =
-    statusAt &&
-    beam.checked_s != null &&
-    new Date(Date.parse(statusAt) - beam.checked_s * 1000).toISOString();
+    checked && !Number.isNaN(checked.getTime()) && checked.toISOString();
   return (
     <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-1">
       <Badge

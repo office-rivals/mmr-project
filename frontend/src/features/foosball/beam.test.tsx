@@ -47,6 +47,24 @@ it('leaves out readings not taken this wake, without crashing', () => {
   expect(html).not.toContain('checked');
 });
 
+it('shows the state of a beam whose readings are not numbers', () => {
+  // The status is stored as the device sent it, so nothing checked the types.
+  const malformed = beam({
+    health: 'blocked',
+    lit1_ua: '73' as never,
+    margin: {} as never,
+    checked_s: 1e30,
+  });
+  expect(beamReadings(malformed)).toBe(
+    'ambient 0.4 µA · ball 1.23 µA · mode A'
+  );
+  const html = renderToStaticMarkup(
+    <BeamHealthBadge beam={malformed} statusAt="2026-10-16T10:00:40Z" />
+  );
+  expect(html).toContain('Beam blocked');
+  expect(html).not.toContain('checked');
+});
+
 it('shows the state, what to do, and when it was checked', () => {
   const html = renderToStaticMarkup(
     <BeamHealthBadge
