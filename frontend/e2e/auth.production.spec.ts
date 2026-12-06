@@ -76,7 +76,9 @@ test('production health and assets are public and typed correctly', async ({
     );
     const protectedPage = await request.get('/settings', { maxRedirects: 0 });
     expect(protectedPage.status()).toBe(303);
-    expect(protectedPage.headers().location).toBe('/login');
+    expect(protectedPage.headers().location).toBe(
+      '/login?redirect_url=%2Fsettings'
+    );
   } finally {
     await request.dispose();
   }
@@ -146,6 +148,6 @@ test('sign-out stays on this application and protects subsequent requests', asyn
   await expect(page).toHaveURL(`${origin}/login`);
   await expect(page.locator('input[name=identifier]')).toBeVisible();
   await page.goto('/settings');
-  await expect(page).toHaveURL(`${origin}/login`);
+  await expect(page).toHaveURL(`${origin}/login?redirect_url=%2Fsettings`);
   expect(errors).toEqual([]);
 });

@@ -17,7 +17,7 @@ type ClerkRequestContext = {
 
 // Clerk's request context exists before Start's loader context is available.
 export const authGuardMiddleware = createMiddleware({ type: 'request' }).server(
-  async ({ pathname, request, next, context }) => {
+  async ({ pathname, request, next, context, handlerType }) => {
     if (isPublicAssetPath(pathname)) return next();
 
     const getAuth = (context as unknown as ClerkRequestContext | undefined)
@@ -30,8 +30,12 @@ export const authGuardMiddleware = createMiddleware({ type: 'request' }).server(
 
     if (!userId && !isNonAuthedPathname) {
       // Bring the user back after sign-in, e.g. from a table's QR/NFC link.
+      // A server function's URL is an RPC endpoint, not a page to return to.
       const { search } = new URL(request.url);
-      const target = safeRedirectPath(`${pathname}${search}`);
+      const target =
+        handlerType === 'serverFn'
+          ? '/'
+          : safeRedirectPath(`${pathname}${search}`);
       return redirect303(
         target === '/'
           ? '/login'
