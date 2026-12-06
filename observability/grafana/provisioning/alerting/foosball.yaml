@@ -35,10 +35,12 @@ groups:
             model:
               refId: A
               instant: true
-              # 3.6 = warn level of the low-battery thresholds, INTERFACES §3 (owner electronics); also in both dashboards.
+              # "Low" is the device's own decision (foosball.battery.low: below its warn level, firmware default
+              # 3750 mV, cutoff 3650 mV), not a voltage copied here. The value is the voltage of that report.
               expr: >-
                 max by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_battery_voltage_volts[36h])
-                and topk by (device_id) (1, max_over_time(timestamp(foosball_battery_voltage_volts)[36h:5m]))) < 3.6
+                and topk by (device_id) (1, max_over_time(timestamp(foosball_battery_voltage_volts)[36h:5m])))
+                and on (device_id) last_over_time((max by (device_id) (foosball_battery_low_ratio))[36h:5m]) == 1
           - &above_zero
             refId: C
             datasourceUid: __expr__
@@ -52,7 +54,7 @@ groups:
         for: 0s
         labels: { severity: warning }
         annotations:
-          summary: "{{ $labels.device_id }} ({{ $labels.foosball_role }}{{ with $labels.foosball_table_id }}, table {{ . }}{{ end }}) battery {{ printf \"%.2f\" $values.A.Value }} V, below the warn level: swap the cells."
+          summary: "{{ $labels.device_id }} ({{ $labels.foosball_role }}{{ with $labels.foosball_table_id }}, table {{ . }}{{ end }}) battery low at {{ printf \"%.2f\" $values.A.Value }} V: swap the cells."
           dashboard: /d/foosball-device?var-device={{ $labels.device_id }}
         notification_settings: { receiver: foosball-placeholder }
 

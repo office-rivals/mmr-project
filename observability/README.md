@@ -76,6 +76,12 @@ device's series (`last_over_time((max by (device_id) (…))[14d:5m])`, or `topk 
 (device_id)` on the sample timestamp where the labels are needed), so a new
 report shows up to 5 min late. Counters are shown as `increase(…[1d])`.
 
+"Low battery" is the device's own flag (`foosball.battery.low`: below its warn
+level), on the dashboards and in the alert. The voltage colours are the firmware
+defaults: orange below 3.75 V (warn), red below 3.65 V (cutoff, where the device
+sends one last report and stops). If firmware changes them, change the colour
+steps in both dashboards.
+
 - **Fleet:** devices reporting, silent > 36 h, low battery, and goals in the
   time range. A device table shows role, table, goal/end, battery, last seen,
   RSSI and firmware, with a link to the drill-down. It also has a low-battery
@@ -100,7 +106,7 @@ the *Beam* column.
 
 | Rule | Condition | Severity |
 | --- | --- | --- |
-| Battery low | last voltage in 36 h below the warn level (low-battery thresholds, mmr-hardware `team/INTERFACES.md` §3) | warning |
+| Battery low | the newest report in 36 h has `foosball.battery.low` set: the device's own warn level (low-battery thresholds, mmr-hardware `team/INTERFACES.md` §3) | warning |
 | No telemetry for 36 h | sent metrics in the last 14 days, none in the last 36 h | critical |
 | Wrong firmware image for the board | a `wrong board` boot log in the last 25 h (the device reports, then sleeps 24 h) | critical |
 | Repeated abnormal resets | ≥ 3 boots with reset reason panic / *wdt / brownout / other in 24 h | warning |

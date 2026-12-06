@@ -79,6 +79,7 @@
           "instant": true
         }
       ],
+      "description": "Voltage at the newest report. Colours are the firmware defaults: orange below 3.75 V (warn), red below 3.65 V (cutoff: one last report, then the device stops). The low-battery alert uses the device's own flag, not these numbers.",
       "fieldConfig": {
         "defaults": {
           "unit": "volt",
@@ -94,11 +95,11 @@
               },
               {
                 "color": "orange",
-                "value": 3.45
+                "value": 3.65
               },
               {
                 "color": "green",
-                "value": 3.6
+                "value": 3.75
               }
             ]
           }
@@ -376,11 +377,11 @@
               },
               {
                 "color": "orange",
-                "value": 3.45
+                "value": 3.65
               },
               {
                 "color": "green",
-                "value": 3.6
+                "value": 3.75
               }
             ]
           },

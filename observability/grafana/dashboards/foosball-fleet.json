@@ -149,7 +149,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(last_over_time((max by (device_id) (foosball_battery_voltage_volts))[14d:5m]) < 3.6) or vector(0)",
+          "expr": "count(last_over_time((max by (device_id) (foosball_battery_low_ratio))[14d:5m]) == 1) or vector(0)",
           "instant": true
         }
       ],
@@ -392,11 +392,11 @@
                     },
                     {
                       "color": "orange",
-                      "value": 3.45
+                      "value": 3.65
                     },
                     {
                       "color": "green",
-                      "value": 3.6
+                      "value": 3.75
                     }
                   ]
                 }
@@ -555,12 +555,12 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_battery_voltage_volts[14d]) and topk by (device_id) (1, max_over_time(timestamp(foosball_battery_voltage_volts)[14d:5m]))) < 3.6",
+          "expr": "max by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_battery_voltage_volts[14d]) and topk by (device_id) (1, max_over_time(timestamp(foosball_battery_voltage_volts)[14d:5m]))) and on (device_id) last_over_time((max by (device_id) (foosball_battery_low_ratio))[14d:5m]) == 1",
           "instant": true,
           "format": "table"
         }
       ],
-      "description": "Last reported voltage below the warn level (low-battery thresholds, INTERFACES §3).",
+      "description": "Devices whose newest report has the low-battery flag set (foosball.battery.low: below the device's own warn level, firmware default 3.75 V), with the voltage it reported. At the cutoff (default 3.65 V) a device sends one last report and stops.",
       "transformations": [
         {
           "id": "organize",
@@ -635,11 +635,11 @@
               },
               {
                 "color": "orange",
-                "value": 3.45
+                "value": 3.65
               },
               {
                 "color": "green",
-                "value": 3.6
+                "value": 3.75
               }
             ]
           },
