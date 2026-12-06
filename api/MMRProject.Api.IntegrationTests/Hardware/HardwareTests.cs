@@ -2438,7 +2438,7 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
 
     private static string MyCards(TestTable t) => $"api/v3/organizations/{t.Org.Id}/me/cards";
 
-    /// <summary>What an unknown-card scan will create (the scan action itself is pending ux's spec).</summary>
+    /// <summary>The link request an unknown-card scan creates, made directly (to choose its expiry).</summary>
     private async Task<string> SeedCardLinkAsync(TestTable t, string uid, TimeSpan? expiresIn = null)
     {
         using var scope = Factory.Services.CreateScope();

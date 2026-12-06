@@ -156,7 +156,8 @@ the code's org. Otherwise, or for an unknown code, it returns 404.
 It returns `200 ShortLinkResponse`. For `kind: "Table"`, `path` is as in the table above. For
 `kind: "Card"`, it is
 `/<orgSlug>/cards?code=<code>` (the code `POST /me/cards` takes), and `cardLinkExpiresAt` is set.
-A card code resolves until it is used (then 404) or expires (then 410: scan the card again).
+A card code resolves until it is used (then 404) or expires (then 410: scan the card again; 404 once
+the cleanup has removed the expired code, so treat a 404 the same way).
 The league is the rated match's league, else the table's league.
 
 ## Scan-in (device API)
@@ -380,7 +381,7 @@ table's roster at once: `PlayerCardResponse.rosterResult` says how (`Joined`, `A
 | Method | Path | Policy | Body → Response |
 |--------|------|--------|-----------------|
 | GET | `/me/cards` | Member | → `PlayerCardResponse[]` (the caller's, oldest first, including ones others linked for them) |
-| POST | `/me/cards` | Member | `LinkCardRequest { code, membershipId? }` → 201 `PlayerCardResponse`. Links the card behind the scoreboard's card code to the caller, or to `membershipId` (any active member of the org: any member may link a badge for someone), and uses up the code. The card's owner joins the table's roster (`rosterResult`). 404 unknown code or not an active member, 410 expired (scan again), 409 card already linked to someone else. |
+| POST | `/me/cards` | Member | `LinkCardRequest { code, membershipId? }` → 201 `PlayerCardResponse`. Links the card behind the scoreboard's card code to the caller, or to `membershipId` (any active member of the org: any member may link a badge for someone), and uses up the code. The card's owner joins the table's roster (`rosterResult`). 404 unknown code or not an active member, 410 expired (scan again; 404 once the expired code is cleaned up), 409 card already linked to someone else. |
 | DELETE | `/me/cards/{cardId}` | Member | → 204 (404 if it isn't the caller's). The owner can always delete a badge, whoever linked it. |
 
 ### Admin (Mod unless noted)
