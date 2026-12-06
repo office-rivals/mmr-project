@@ -1427,6 +1427,16 @@ public class TableMatchService(
 
         await MutateTablesAsync(request.TableId, heldAt, async table =>
         {
+            // One link of this match at a time: two to different tables share no table lock, and each would
+            // find it free. After the tables, as a submit takes them (it deletes this row under theirs).
+            var locked = await dbContext.V3ActiveMatches
+                .FromSqlInterpolated($"SELECT * FROM active_matches WHERE id = {activeMatchId} FOR UPDATE")
+                .AsNoTracking().Select(am => am.Id).ToListAsync();
+            if (locked.Count == 0)
+            {
+                throw new NotFoundException("Active match not found");
+            }
+
             var linkedElsewhere = await dbContext.TableMatches.AnyAsync(m =>
                 m.ActiveMatchId == activeMatchId &&
                 m.Status == TableMatchStatus.Live &&

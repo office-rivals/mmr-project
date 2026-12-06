@@ -1104,6 +1104,31 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
     }
 
     [Fact]
+    public async Task LinkedMatch_LinkedToTwoTablesAtOnce_IsPlayedOnOne()
+    {
+        var t = await SetupTableAsync();
+        var activeMatch = await CreateActiveMatchAsync(t);
+        var table2 = (await ReadJsonAsync<TableResponse>(await Client.PostAsJsonAsync($"{t.Admin}/tables",
+            new UpsertTableRequest { Name = "Table 2", LeagueId = t.League.Id })))!;
+        Guid[] tables = [t.TableId, table2.Id];
+
+        var links = await Task.WhenAll(tables.Select(tableId => Client.PostAsJsonAsync(
+            $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/active-matches/{activeMatch.Id}/link-table",
+            new LinkTableRequest { TableId = tableId, TeamIndexAtEndA = 0 })));
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Conflict], links.Select(l => l.StatusCode).Order());
+
+        var holders = 0;
+        foreach (var tableId in tables)
+        {
+            var live = (await ReadJsonAsync<LiveTableResponse>(
+                await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/tables/{tableId}/live")))!;
+            holders += live.Match?.ActiveMatchId == activeMatch.Id ? 1 : 0;
+        }
+
+        Assert.Equal(1, holders);
+    }
+
+    [Fact]
     public async Task LinkedMatch_WaitingForItsAutoSubmit_CantStartAnotherGame()
     {
         var (t, _, activeMatch) = await FinishLinkedMatchAsync();
