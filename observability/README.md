@@ -128,6 +128,9 @@ Limits:
   that, needs the backend's device list (last seen) to catch it.
 - A device in a fast crash loop never reaches its report, so it shows up as
   "No telemetry", not as "Repeated resets".
+- "No telemetry" looks at metrics only. A device on USB never sleeps, so it
+  sends no heartbeat and reports metrics only when a session ends: a bench unit
+  left plugged in and idle for 36 h raises the alert although it is running.
 - "Beam blocked" clears on the device's next `health <state>`, `idle, reporting
   before sleep` or `boot` record. A device that dies while blocked (cells
   pulled, a crash it doesn't restart from) sends none of them, so the alert
