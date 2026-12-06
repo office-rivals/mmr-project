@@ -169,17 +169,10 @@ public static class TableOccupancy
             return null;
         }
 
-        try
-        {
-            using var json = JsonDocument.Parse(lastStatus);
-            // Not a string: a status stored before numeric enums were refused.
-            return json.RootElement.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String
-                ? reason.GetString()
-                : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
+        using var json = JsonDocument.Parse(lastStatus);
+        // Not a string: a status stored before numeric enums were refused.
+        return json.RootElement.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String
+            ? reason.GetString()
+            : null;
     }
 }

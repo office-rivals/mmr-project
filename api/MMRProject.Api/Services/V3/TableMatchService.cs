@@ -1262,24 +1262,17 @@ public class TableMatchService(
     private static string? BeamHealth(string? lastStatus)
     {
         if (lastStatus is null) return null;
-        try
+        using var json = JsonDocument.Parse(lastStatus);
+        var root = json.RootElement;
+        if (root.TryGetProperty("beam", out var beam) && beam.ValueKind == JsonValueKind.Object &&
+            beam.TryGetProperty("health", out var health) && health.ValueKind == JsonValueKind.String)
         {
-            using var json = JsonDocument.Parse(lastStatus);
-            var root = json.RootElement;
-            if (root.TryGetProperty("beam", out var beam) && beam.ValueKind == JsonValueKind.Object &&
-                beam.TryGetProperty("health", out var health) && health.ValueKind == JsonValueKind.String)
-            {
-                return health.GetString();
-            }
+            return health.GetString();
+        }
 
-            return root.TryGetProperty("beam_blocked", out var blocked) && blocked.ValueKind is JsonValueKind.True or JsonValueKind.False
-                ? blocked.GetBoolean() ? "blocked" : "ok"
-                : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
+        return root.TryGetProperty("beam_blocked", out var blocked) && blocked.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? blocked.GetBoolean() ? "blocked" : "ok"
+            : null;
     }
 
     private async Task<PreviousTableMatchResponse?> PreviousMatchAsync(Guid tableId)
