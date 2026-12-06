@@ -962,9 +962,12 @@ function DeviceRow({
   }) => void;
 }) {
   const [role, setRole] = useState<DeviceRole>('Goal');
-  const [tableId, setTableId] = useState(tables[0]?.id ?? '');
+  const [tableId, setTableId] = useState<string>();
   const [end, setEnd] = useState<TableEnd>('A');
-  const table = tables.find((t) => t.id === tableId);
+  // Derived, not kept: this row stays mounted while the first table is
+  // created or the picked one is deleted, and must not submit a stale id.
+  const table: TableResponse | undefined =
+    tables.find((t) => t.id === tableId) ?? tables[0];
   const id = device.deviceId;
   const team = (e: TableEnd) =>
     (e === 'A' ? table?.endLabelA : table?.endLabelB) ?? e;
@@ -974,15 +977,16 @@ function DeviceRow({
       className="grid items-end gap-3 rounded-md border p-3 sm:grid-cols-5"
       onSubmit={(event) => {
         event.preventDefault();
+        if (!table) return;
         const f = new FormData(event.currentTarget);
         onAssign({
-          tableId,
+          tableId: table.id,
           role,
           end: role === 'Goal' ? end : (String(f.get('end')) as TableEnd),
           // The API's 409: the other counter at this table has this end.
           conflict:
             role === 'Goal'
-              ? `The other goal counter at ${table?.name} is already guarded by ${team(end)}. Set it to ${team(other)} first.`
+              ? `The other goal counter at ${table.name} is already guarded by ${team(end)}. Set it to ${team(other)} first.`
               : undefined,
         });
       }}
@@ -998,7 +1002,7 @@ function DeviceRow({
         <Label htmlFor={`table-${id}`}>Table</Label>
         <select
           id={`table-${id}`}
-          value={tableId}
+          value={table?.id ?? ''}
           onChange={(e) => setTableId(e.target.value)}
           required
           className={selectClass}
