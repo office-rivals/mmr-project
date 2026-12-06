@@ -4,6 +4,7 @@ import { HttpErrorView } from '@/components/http-error-view';
 import { PageTitle } from '@/components/page-title';
 import { OccupancyBadge } from '@/features/foosball/occupancy';
 import { unclaimedQuery } from '@/features/foosball/unclaimed';
+import { cn } from '@/lib/utils';
 
 export const Route = createFileRoute('/_authed/$orgSlug/$leagueSlug/tables/')({
   // Fetched into the page's query: `initialData` alone loses to an older
@@ -21,14 +22,25 @@ function TablesPage() {
   const { league } = Route.useRouteContext();
   const { orgSlug, leagueSlug } = Route.useParams();
   // Kept fresh so players can check a table is free before walking over.
-  const { data: tables } = useQuery({
+  const {
+    data: tables,
+    isError,
+    isPaused,
+  } = useQuery({
     ...unclaimedQuery(league.orgId, league.leagueId),
     initialData: Route.useLoaderData(),
     refetchInterval: 15_000,
   });
+  // A list that can't refresh must not look current: "Free" may be long gone.
+  const stale = isError || isPaused;
   return (
     <div className="flex flex-col gap-4">
       <PageTitle>Tables</PageTitle>
+      {stale && (
+        <p className="-mt-2 text-center text-sm" role="status">
+          Reconnecting…
+        </p>
+      )}
       {tables.map(({ table, unclaimed }) => (
         <Link
           key={table.id}
@@ -38,7 +50,9 @@ function TablesPage() {
         >
           <span className="flex flex-wrap items-center gap-2">
             <span className="font-medium">{table.name}</span>
-            <OccupancyBadge table={table} />
+            <span className={cn(stale && 'opacity-40')}>
+              <OccupancyBadge table={table} />
+            </span>
           </span>
           {unclaimed.length > 0 && (
             <span className="text-sm text-muted-foreground">
