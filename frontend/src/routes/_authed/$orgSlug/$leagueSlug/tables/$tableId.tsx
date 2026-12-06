@@ -137,6 +137,8 @@ const linkFn = createServerFn({ method: 'POST' })
     }
   });
 
+const liveKey = (tableId: string) => ['foosball-live', tableId];
+
 export const Route = createFileRoute(
   '/_authed/$orgSlug/$leagueSlug/tables/$tableId'
 )({
@@ -165,6 +167,13 @@ export const Route = createFileRoute(
         params: { ...params, leagueSlug: slug },
       });
     }
+    // The page reads the live query, where `initialData` alone loses to the
+    // answer cached on the last visit: the old score, shown as "Reconnecting…".
+    context.queryClient.setQueryData<LiveTableResponse>(
+      liveKey(params.tableId),
+      (cached) =>
+        cached && cached.version > data.live.version ? cached : data.live
+    );
     return data;
   },
   errorComponent: HttpErrorView,
@@ -265,15 +274,15 @@ function TablePage() {
   const [undone, setUndone] = useState<{ text: string; until: number }>();
   const now = useNow();
 
-  const liveKey = ['foosball-live', tableId];
   // The interval only starts the next long-poll: a held one isn't repeated.
   const liveQuery = useQuery({
-    queryKey: liveKey,
+    queryKey: liveKey(tableId),
     queryFn: () =>
       liveFn({
         data: {
           ...ids,
-          since: queryClient.getQueryData<LiveTableResponse>(liveKey)?.version,
+          since: queryClient.getQueryData<LiveTableResponse>(liveKey(tableId))
+            ?.version,
         },
       }),
     initialData: data.live,
@@ -328,7 +337,7 @@ function TablePage() {
     onSuccess: (result) => {
       setConfirming(null);
       setError(result.error ?? null);
-      if (result.live) queryClient.setQueryData(liveKey, result.live);
+      if (result.live) queryClient.setQueryData(liveKey(tableId), result.live);
     },
     onError: () => setError('That didn’t work. Please try again.'),
   });

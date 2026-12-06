@@ -3,12 +3,15 @@ import { Link, createFileRoute } from '@tanstack/react-router';
 import { HttpErrorView } from '@/components/http-error-view';
 import { PageTitle } from '@/components/page-title';
 import { OccupancyBadge } from '@/features/foosball/occupancy';
-import { listTablesWithUnclaimedFn } from '@/features/foosball/unclaimed';
+import { unclaimedQuery } from '@/features/foosball/unclaimed';
 
 export const Route = createFileRoute('/_authed/$orgSlug/$leagueSlug/tables/')({
-  loader: ({ context: { league } }) =>
-    listTablesWithUnclaimedFn({
-      data: { orgId: league.orgId, leagueId: league.leagueId },
+  // Fetched into the page's query: `initialData` alone loses to an older
+  // answer still in the cache from the last visit.
+  loader: ({ context: { league, queryClient } }) =>
+    queryClient.fetchQuery({
+      ...unclaimedQuery(league.orgId, league.leagueId),
+      staleTime: 0,
     }),
   errorComponent: HttpErrorView,
   component: TablesPage,
@@ -19,11 +22,7 @@ function TablesPage() {
   const { orgSlug, leagueSlug } = Route.useParams();
   // Kept fresh so players can check a table is free before walking over.
   const { data: tables } = useQuery({
-    queryKey: ['foosball-tables', league.leagueId],
-    queryFn: () =>
-      listTablesWithUnclaimedFn({
-        data: { orgId: league.orgId, leagueId: league.leagueId },
-      }),
+    ...unclaimedQuery(league.orgId, league.leagueId),
     initialData: Route.useLoaderData(),
     refetchInterval: 15_000,
   });
