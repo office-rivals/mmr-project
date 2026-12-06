@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, useRouter } from '@tanstack/react-router';
 import { createServerFn } from '@tanstack/react-start';
 import { BatteryWarning, Check, Copy, Plus, RotateCcw } from 'lucide-react';
@@ -274,8 +275,19 @@ const enrolmentTokenFn = createServerFn({ method: 'POST' })
         );
   });
 
+const hardwareQuery = (orgSlug: string) => ({
+  queryKey: ['foosball-hardware', orgSlug],
+  queryFn: () => loadHardwareFn({ data: orgSlug }),
+});
+
 export const Route = createFileRoute('/admin/$orgSlug/hardware')({
-  loader: ({ params }) => loadHardwareFn({ data: params.orgSlug }),
+  loader: async ({ context: { queryClient }, params }) => {
+    const query = hardwareQuery(params.orgSlug);
+    // Never a refresh already under way: after an action it would resolve
+    // to the state from before it.
+    await queryClient.cancelQueries({ queryKey: query.queryKey });
+    return queryClient.fetchQuery({ ...query, staleTime: 0 });
+  },
   errorComponent: HttpErrorView,
   component: AdminHardwarePage,
 });
@@ -288,16 +300,24 @@ const selectClass =
 
 function AdminHardwarePage() {
   const { org } = Route.useRouteContext();
+  // Refreshed while the page is open: a device appears once it's powered on,
+  // and its health follows what it reports. A failed refresh keeps the page.
   const {
-    tables,
-    devices,
-    leagues,
-    claimable,
-    orphans,
-    cards,
-    token,
-    grafanaUrl,
-  } = Route.useLoaderData();
+    data: {
+      tables,
+      devices,
+      leagues,
+      claimable,
+      orphans,
+      cards,
+      token,
+      grafanaUrl,
+    },
+  } = useQuery({
+    ...hardwareQuery(org.slug),
+    initialData: Route.useLoaderData(),
+    refetchInterval: 30_000,
+  });
   const router = useRouter();
   const [result, setResult] = useState<
     (ActionResult & { scope: string }) | null
