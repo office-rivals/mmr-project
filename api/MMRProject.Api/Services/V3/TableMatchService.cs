@@ -410,7 +410,9 @@ public class TableMatchService(
 
     public async Task<ScoreboardStateResponse> GetScoreboardStateAsync(Device device, Guid tableId)
     {
-        var table = await dbContext.FoosballTables.AsNoTracking().FirstAsync(t => t.Id == tableId);
+        // Gone: deleted while its board's poll was held.
+        var table = await dbContext.FoosballTables.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tableId)
+                    ?? throw new NotFoundException("Table not found");
         var match = await CurrentMatchAsync(tableId, track: false);
         var roster = await LoadRosterViewAsync(table, match);
         return new ScoreboardStateResponse

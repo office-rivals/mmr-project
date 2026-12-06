@@ -1145,6 +1145,14 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         Assert.Equal(HttpStatusCode.OK, woken.StatusCode);
         Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5));
         Assert.Equal(1, (await ReadDeviceJson<ScoreboardStateResponse>(woken)).Match!.Right.Score);
+
+        // Its table deleted under a held poll: no table any more, as for the polls that follow.
+        version = (await GetBoard(board, t)).Version;
+        poll = DeviceSend(board, t, HttpMethod.Get, $"devices/{board.Id}/scoreboard?since={version}&wait=20");
+        await Task.Delay(300);
+        AuthenticateAs("owner");
+        Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync($"{t.Admin}/tables/{t.TableId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await poll).StatusCode);
     }
 
     [Fact]
