@@ -602,7 +602,7 @@
     {
       "id": 9,
       "type": "bargauge",
-      "title": "Boots by reset reason (time range)",
+      "title": "Reports by reset reason (time range)",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -625,7 +625,7 @@
           "instant": true
         }
       ],
-      "description": "Metrics exports per reset reason. deepsleep = normal wake. panic / *wdt / brownout / other = a crash or a sagging battery.",
+      "description": "Metrics exports per reset reason of the boot that sent them. deepsleep = normal wake. panic / *wdt / brownout / other = a crash or a sagging battery. A boot that ends before its report (crash, power cycle) is not counted: the boot records in Logs show every wake.",
       "options": {
         "orientation": "horizontal",
         "displayMode": "basic",

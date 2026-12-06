@@ -93,7 +93,7 @@ steps in both dashboards.
 - **Device:** battery, last seen, RSSI, wake count, and identity. It also shows
   battery and Wi-Fi (RSSI and connect time) over time, problem counters since power-on
   (rejected beam blocks, stuck-beam events, queue drops, Wi-Fi retries and
-  dropped logs), boots by reset reason, and the device's logs with a level
+  dropped logs), reports by reset reason, and the device's logs with a level
   filter. Goal counters also get beam health, mode, margin and ambient light,
   the beam readings over time, and **ambient light by hour of day**: the last
   24 h with yesterday, 2 days and 7 days ago laid over the same clock times
@@ -110,7 +110,7 @@ the *Beam* column.
 | --- | --- | --- |
 | Battery low | the newest report in 36 h has `foosball.battery.low` set: the device's own warn level (low-battery thresholds, mmr-hardware `team/INTERFACES.md` §3) | warning |
 | No telemetry for 36 h | sent metrics in the last 14 days, none in the last 36 h | critical |
-| Repeated abnormal resets | ≥ 3 boots with reset reason panic / *wdt / brownout / other in 24 h | warning |
+| Repeated abnormal resets | ≥ 3 reports with reset reason panic / *wdt / brownout / other in 24 h | warning |
 | Daylight on the beam two days running | `health ambient_high` began within the last 2 h and within the same 2 h of the clock yesterday | warning |
 | Beam blocked for 10 min during play | the newest state record older than 10 min is `health blocked`, with no other state, end of session or boot since (10–15 min with the 5-min log flush). It stays up for as long as the beam stays blocked | critical |
 | Beam sensor dead | `sensor_dead` at the last report | critical |
