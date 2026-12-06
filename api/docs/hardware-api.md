@@ -273,7 +273,7 @@ access (league player, or moderator and up), **Mod** = Moderator or Owner, **Own
 | GET | `/tables/stats?from=&to=&tz=` | Member | → `TablesStatsOverviewResponse`: every table's headline numbers |
 | GET | `/table-matches?tableId=` | Member | → `TableMatchResponse[]`: claimable matches (finished, unsubmitted, unlinked, within the claim window), newest first. `tableId` is optional. |
 | POST | `/leagues/{leagueId}/table-matches/{tableMatchId}/claim` | League | `ClaimTableMatchRequest` → `MatchResponse` (the new match, `source: "Table"`). 400 when `leagueId` isn't the table's league. |
-| POST | `/leagues/{leagueId}/active-matches/{activeMatchId}/link-table` | League | `LinkTableRequest` → `LiveTableResponse`. 400 when the table plays in another league. |
+| POST | `/leagues/{leagueId}/active-matches/{activeMatchId}/link-table` | League | `LinkTableRequest` → `LiveTableResponse`. 400 when the table plays in another league. One open game holds an active match: a finished game that had it (on any table) gives it up and stays claimable as an unlinked one. 409 when it is live on another table, or its finished game is waiting for the auto-submit. |
 
 **Claim**: you can claim a `Live` or `Finished` match. A live one is finished first.
 - **Unclaimed** match: `teams` is required, with exactly one entry for end `A` and one for end `B`.

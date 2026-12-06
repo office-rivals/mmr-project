@@ -1103,6 +1103,65 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         Assert.Equal((1, null), (abandoned.ScoreB, abandoned.MatchId));
     }
 
+    [Fact]
+    public async Task LinkedMatch_WaitingForItsAutoSubmit_CantStartAnotherGame()
+    {
+        var (t, _, activeMatch) = await FinishLinkedMatchAsync();
+        var live = $"api/v3/organizations/{t.Org.Id}/tables/{t.TableId}/live";
+        var finished = (await ReadJsonAsync<LiveTableResponse>(await Client.GetAsync(live)))!;
+
+        // A second game of the same active match would be the one the auto-submit's result lands on.
+        AuthenticateAs("p1");
+        var again = await Client.PostAsJsonAsync(
+            $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/active-matches/{activeMatch.Id}/link-table",
+            new LinkTableRequest { TableId = t.TableId, TeamIndexAtEndA = 0 });
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+
+        await DueNowAsync();
+        Assert.Equal(1, await SubmitDueAsync());
+        var rated = (await ReadJsonAsync<LiveTableResponse>(await Client.GetAsync(live)))!;
+        Assert.Equal((finished.Match!.Id, TableMatchStatus.Submitted, 10), (rated.Match!.Id, rated.Match.Status, rated.Match.ScoreB));
+        Assert.Empty(await ListActiveMatchesAsync(t));
+    }
+
+    [Fact]
+    public async Task ScanIn_AnAbandonedGamesActiveMatch_LinkedToAnotherTable_IsThatTablesFromThenOn()
+    {
+        var (t, board, goalA, cards) = await SetupLobbyAsync();
+        await FillLobbyAsync(board, t, cards[..4]);
+        await GenerateAsync(board, t);
+        await PostGoal(goalA, t, 1);
+        await PostAction(board, t, new { type = "new_game", expected_version = (await GetBoard(board, t)).Version, save = true });
+        var activeMatch = Assert.Single(await ListActiveMatchesAsync(t));
+        var table2 = (await ReadJsonAsync<TableResponse>(await Client.PostAsJsonAsync($"{t.Admin}/tables",
+            new UpsertTableRequest { Name = "Table 2", LeagueId = t.League.Id })))!;
+        var live1 = $"api/v3/organizations/{t.Org.Id}/tables/{t.TableId}/live";
+        var before = (await ReadJsonAsync<LiveTableResponse>(await Client.GetAsync(live1)))!.Version;
+
+        // The players move to table 2. Table 1's game lets go of the match: unlinked, claimable, redrawn.
+        AuthenticateAs("p1");
+        var moved = (await ReadJsonAsync<LiveTableResponse>(await Client.PostAsJsonAsync(
+            $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/active-matches/{activeMatch.Id}/link-table",
+            new LinkTableRequest { TableId = table2.Id, TeamIndexAtEndA = 0 })))!;
+        Assert.Equal((TableMatchStatus.Live, activeMatch.Id), (moved.Match!.Status, moved.Match.ActiveMatchId));
+        Assert.True((await ReadJsonAsync<LiveTableResponse>(await Client.GetAsync(live1)))!.Version > before);
+        AuthenticateAs("owner");
+        Assert.Equal(1, Assert.Single((await ReadJsonAsync<List<TableMatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/table-matches?tableId={t.TableId}")))!).ScoreB);
+
+        // So table 1 moving on, or going away, leaves table 2's match alone.
+        await PostGoal(goalA, t, 2);
+        Assert.Single(await ListActiveMatchesAsync(t));
+        Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync($"{t.Admin}/tables/{t.TableId}")).StatusCode);
+        Assert.Single(await ListActiveMatchesAsync(t));
+        Assert.Equal(activeMatch.Id, (await ReadJsonAsync<LiveTableResponse>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/tables/{table2.Id}/live")))!.Match!.ActiveMatchId);
+
+        // It is still a match a table made: table 2 takes it along.
+        Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync($"{t.Admin}/tables/{table2.Id}")).StatusCode);
+        Assert.Empty(await ListActiveMatchesAsync(t));
+    }
+
     /// <summary>A matchmade active match (p1–p4) linked to the table and won 10 : 0 by end B: finished, waiting for its auto-submit.</summary>
     private async Task<(TestTable Table, TestDevice Board, ActiveMatchResponse ActiveMatch)> FinishLinkedMatchAsync()
     {

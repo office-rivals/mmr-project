@@ -1418,7 +1418,14 @@ public class TableMatchService(
             throw new InvalidArgumentException("This table plays in another league");
         }
 
-        await MutateTableAsync(request.TableId, async table =>
+        // One open game per active match: a finished one that holds it gives it up below, so its table is
+        // locked too.
+        var heldAt = await dbContext.TableMatches
+            .Where(m => m.ActiveMatchId == activeMatchId && m.Status == TableMatchStatus.Finished &&
+                        m.TableId != request.TableId)
+            .Select(m => m.TableId).Distinct().ToListAsync();
+
+        await MutateTablesAsync(request.TableId, heldAt, async table =>
         {
             var linkedElsewhere = await dbContext.TableMatches.AnyAsync(m =>
                 m.ActiveMatchId == activeMatchId &&
@@ -1427,6 +1434,19 @@ public class TableMatchService(
             if (linkedElsewhere)
             {
                 throw new ConflictException("This active match is already being played on another table");
+            }
+
+            var earlier = await dbContext.TableMatches
+                .Where(m => m.ActiveMatchId == activeMatchId && m.Status == TableMatchStatus.Finished).ToListAsync();
+            if (earlier.Any(m => m.AutoSubmitAt is not null))
+            {
+                // It is rated from that game, and gone with it: a second game couldn't keep it.
+                throw new ConflictException("This active match's game is finished and about to be submitted");
+            }
+
+            if (earlier.Any(m => m.TableId != table.Id && !heldAt.Contains(m.TableId)))
+            {
+                throw new ConflictException("This active match was just linked to another table");
             }
 
             var now = DateTimeOffset.UtcNow;
@@ -1447,6 +1467,14 @@ public class TableMatchService(
                 }
 
                 match = StartMatch(table, now);
+            }
+
+            // The earlier game stays claimable as an unlinked one; what its table made is now this game's to drop.
+            foreach (var left in earlier)
+            {
+                match.OwnsActiveMatch |= left.OwnsActiveMatch;
+                left.OwnsActiveMatch = false;
+                left.ActiveMatchId = null;
             }
 
             match.ActiveMatchId = activeMatchId;
@@ -1678,19 +1706,28 @@ public class TableMatchService(
 
     // ---- Helpers ----
 
-    public async Task<T> MutateTableAsync<T>(Guid tableId, Func<FoosballTable, Task<(T Result, bool Changed)>> action)
+    public Task<T> MutateTableAsync<T>(Guid tableId, Func<FoosballTable, Task<(T Result, bool Changed)>> action) =>
+        MutateTablesAsync(tableId, [], action);
+
+    /// <summary>
+    /// <see cref="MutateTableAsync{T}"/> for a change that also reaches games on <paramref name="otherTableIds"/>:
+    /// all are locked, in id order so that two such changes can't deadlock, and all redraw.
+    /// </summary>
+    private async Task<T> MutateTablesAsync<T>(Guid tableId, IEnumerable<Guid> otherTableIds,
+        Func<FoosballTable, Task<(T Result, bool Changed)>> action)
     {
         await using var transaction = await dbContext.Database.BeginTransactionAsync();
-        var table = await dbContext.FoosballTables
-                        .FromSqlInterpolated($"SELECT * FROM foosball_tables WHERE id = {tableId} FOR UPDATE")
-                        .AsTracking()
-                        .FirstOrDefaultAsync()
-                    ?? throw new NotFoundException("Table not found");
+        var ids = otherTableIds.Append(tableId).ToArray();
+        var tables = await dbContext.FoosballTables
+            .FromSqlInterpolated($"SELECT * FROM foosball_tables WHERE id = ANY({ids}) ORDER BY id FOR UPDATE")
+            .AsTracking()
+            .ToListAsync();
+        var table = tables.FirstOrDefault(t => t.Id == tableId) ?? throw new NotFoundException("Table not found");
 
         var (result, changed) = await action(table);
         if (changed)
         {
-            table.StateVersion++;
+            tables.ForEach(t => t.StateVersion++);
         }
 
         await dbContext.SaveChangesAsync();
@@ -1698,7 +1735,7 @@ public class TableMatchService(
 
         if (changed)
         {
-            notifier.Notify(tableId);
+            tables.ForEach(t => notifier.Notify(t.Id));
         }
 
         return result;
