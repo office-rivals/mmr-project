@@ -1,6 +1,11 @@
 # Foosball device alerts (office-rivals/mmr-hardware: team/INTERFACES.md §10), provisioned into Grafana at startup.
 # Devices export metrics only at session end and on the ≤ 24 h heartbeat, so every rule looks back
 # over hours, not at the instant value.
+# service.version, foosball.table_id and foosball.goal are labels, so a device starts a new series when one of
+# them changes and the old series keeps its last value. "The last report" is therefore the series with the
+# device's newest sample (topk on the sample timestamp), or the newest value across them
+# (last_over_time((max by (device_id) (m))[w:5m])), never max/min over every series' last value. The 5m
+# subquery step means a new report is seen up to 5 min late.
 apiVersion: 1
 
 # Placeholder: the alert channel (Slack / e-mail / app) is undecided. Replace the receiver below, or
@@ -31,7 +36,9 @@ groups:
               refId: A
               instant: true
               # 3.6 = warn level of the low-battery thresholds, INTERFACES §3 (owner electronics); also in both dashboards.
-              expr: min by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_battery_voltage_volts[36h])) < 3.6
+              expr: >-
+                max by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_battery_voltage_volts[36h])
+                and topk by (device_id) (1, max_over_time(timestamp(foosball_battery_voltage_volts)[36h:5m]))) < 3.6
           - &above_zero
             refId: C
             datasourceUid: __expr__
@@ -61,7 +68,8 @@ groups:
               instant: true
               # Seen in the last 14 days, nothing in the last 36 h (heartbeat is ≤ 24 h).
               expr: >-
-                max by (device_id, foosball_table_id, foosball_role) (present_over_time(foosball_uptime_milliseconds[14d]))
+                topk by (device_id) (1, max by (device_id, foosball_table_id, foosball_role)
+                (max_over_time(timestamp(foosball_uptime_milliseconds)[14d:5m])))
                 unless on (device_id) present_over_time(foosball_uptime_milliseconds[36h])
           - *above_zero
         noDataState: OK
@@ -107,7 +115,7 @@ groups:
               instant: true
               # One metrics export per wake carries that boot's reset reason; poweron / deepsleep are normal.
               expr: >-
-                sum by (device_id, foosball_table_id) (count_over_time(
+                sum by (device_id) (count_over_time(
                   foosball_reset_ratio{foosball_reset_reason=~"panic|int_wdt|task_wdt|wdt|brownout|other"}[24h])) >= 3
           - *above_zero
         noDataState: OK
@@ -185,7 +193,9 @@ groups:
             model:
               refId: A
               instant: true
-              expr: max by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_beam_health_ratio[36h])) == 4
+              expr: >-
+                max by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_beam_health_ratio[36h])
+                and topk by (device_id) (1, max_over_time(timestamp(foosball_beam_health_ratio)[36h:5m]))) == 4
           - *above_zero
         noDataState: OK
         execErrState: Error
@@ -208,9 +218,10 @@ groups:
               instant: true
               # low_margin at the last report and at the last report of the day before, and never ok in between.
               expr: >-
-                max by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_beam_health_ratio[1d])) == 1
+                max by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_beam_health_ratio[1d])
+                and topk by (device_id) (1, max_over_time(timestamp(foosball_beam_health_ratio)[1d:5m]))) == 1
                 and on (device_id) min by (device_id) (min_over_time(foosball_beam_health_ratio[1d])) >= 1
-                and on (device_id) max by (device_id) (last_over_time(foosball_beam_health_ratio[1d] offset 1d)) == 1
+                and on (device_id) last_over_time((max by (device_id) (foosball_beam_health_ratio))[1d:5m] offset 1d) == 1
           - *above_zero
         noDataState: OK
         execErrState: Error

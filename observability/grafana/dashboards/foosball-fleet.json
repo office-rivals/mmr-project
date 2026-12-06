@@ -149,7 +149,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "count(max by (device_id) (last_over_time(foosball_battery_voltage_volts[14d])) < 3.6) or vector(0)",
+          "expr": "count(last_over_time((max by (device_id) (foosball_battery_voltage_volts))[14d:5m]) < 3.6) or vector(0)",
           "instant": true
         }
       ],
@@ -259,7 +259,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (device_id, foosball_role, foosball_table_id, foosball_goal, foosball_end, service_version) (last_over_time(foosball_uptime_milliseconds[14d]))",
+          "expr": "topk by (device_id) (1, max by (device_id, foosball_role, foosball_table_id, foosball_goal, foosball_end, service_version) (max_over_time(timestamp(foosball_uptime_milliseconds)[14d:5m])))",
           "instant": true,
           "format": "table"
         },
@@ -269,7 +269,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (device_id) (last_over_time(foosball_battery_voltage_volts[14d]))",
+          "expr": "last_over_time((max by (device_id) (foosball_battery_voltage_volts))[14d:5m])",
           "instant": true,
           "format": "table"
         },
@@ -289,7 +289,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (device_id) (last_over_time(foosball_wifi_rssi_dBm[14d]))",
+          "expr": "last_over_time((max by (device_id) (foosball_wifi_rssi_dBm))[14d:5m])",
           "instant": true,
           "format": "table"
         },
@@ -301,10 +301,10 @@
           },
           "instant": true,
           "format": "table",
-          "expr": "max by (device_id) (last_over_time(foosball_beam_health_ratio[14d]))"
+          "expr": "last_over_time((max by (device_id) (foosball_beam_health_ratio))[14d:5m])"
         }
       ],
-      "description": "Every device that sent metrics in the last 14 days. Last seen = time since its last metrics export (heartbeat ≤ 24 h, plus every session end). Beam = beam health at the last report, goal counters only (firmware/beam-health-firmware-2026-10-16.md §4).",
+      "description": "Every device that sent metrics in the last 14 days, with the values and identity of its newest report. Last seen = time since its last metrics export (heartbeat ≤ 24 h, plus every session end). Beam = beam health at the last report, goal counters only (firmware/beam-health-firmware-2026-10-16.md §4).",
       "transformations": [
         {
           "id": "joinByField",
@@ -555,7 +555,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_battery_voltage_volts[14d])) < 3.6",
+          "expr": "max by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_battery_voltage_volts[14d]) and topk by (device_id) (1, max_over_time(timestamp(foosball_battery_voltage_volts)[14d:5m]))) < 3.6",
           "instant": true,
           "format": "table"
         }

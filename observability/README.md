@@ -68,9 +68,13 @@ The OTLP/HTTP endpoint is `http://<host>:4318`. Devices append `/v1/logs` and
 ## What's on the dashboards
 
 Devices export metrics once per session end and on the heartbeat (at least every
-24 h), not continuously. Every "current value" is therefore the last sample in a
-long window (`last_over_time(…[14d])`), and counters are shown as
-`increase(…[1d])`.
+24 h), not continuously. Every "current value" is therefore the newest sample
+in a long window. Firmware version, table and goal are labels, so a device
+starts a new series when one of them changes and the old series keeps its last
+value for the rest of the window. The queries take the newest sample across a
+device's series (`last_over_time((max by (device_id) (…))[14d:5m])`, or `topk by
+(device_id)` on the sample timestamp where the labels are needed), so a new
+report shows up to 5 min late. Counters are shown as `increase(…[1d])`.
 
 - **Fleet:** devices reporting, silent > 36 h, low battery, and goals in the
   time range. A device table shows role, table, goal/end, battery, last seen,

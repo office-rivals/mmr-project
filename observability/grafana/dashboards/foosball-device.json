@@ -75,7 +75,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "last_over_time(foosball_battery_voltage_volts{device_id=\"$device\"}[14d])",
+          "expr": "last_over_time((max(foosball_battery_voltage_volts{device_id=\"$device\"}))[14d:5m])",
           "instant": true
         }
       ],
@@ -136,7 +136,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "time() - max_over_time(timestamp(foosball_uptime_milliseconds{device_id=\"$device\"})[14d:5m])",
+          "expr": "time() - max(max_over_time(timestamp(foosball_uptime_milliseconds{device_id=\"$device\"})[14d:5m]))",
           "instant": true
         }
       ],
@@ -197,7 +197,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "last_over_time(foosball_wifi_rssi_dBm{device_id=\"$device\"}[14d])",
+          "expr": "last_over_time((max(foosball_wifi_rssi_dBm{device_id=\"$device\"}))[14d:5m])",
           "instant": true
         }
       ],
@@ -258,7 +258,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "last_over_time(foosball_wakes_total{device_id=\"$device\"}[14d])",
+          "expr": "last_over_time((max(foosball_wakes_total{device_id=\"$device\"}))[14d:5m])",
           "instant": true
         }
       ],
@@ -311,7 +311,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (foosball_role, foosball_table_id, service_version) (last_over_time(foosball_uptime_milliseconds{device_id=\"$device\"}[14d]))",
+          "expr": "topk(1, max by (foosball_role, foosball_table_id, service_version) (max_over_time(timestamp(foosball_uptime_milliseconds{device_id=\"$device\"})[14d:5m])))",
           "legendFormat": "{{foosball_role}} · {{foosball_table_id}} · fw {{service_version}}",
           "instant": true
         }
@@ -657,7 +657,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "last_over_time(foosball_beam_health_ratio{device_id=\"$device\"}[14d])",
+          "expr": "last_over_time((max(foosball_beam_health_ratio{device_id=\"$device\"}))[14d:5m])",
           "instant": true
         }
       ],
@@ -734,7 +734,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "last_over_time(foosball_beam_mode_ratio{device_id=\"$device\"}[14d])",
+          "expr": "last_over_time((max(foosball_beam_mode_ratio{device_id=\"$device\"}))[14d:5m])",
           "instant": true
         }
       ],
@@ -798,7 +798,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "last_over_time(foosball_beam_margin_ratio{device_id=\"$device\"}[14d])",
+          "expr": "last_over_time((max(foosball_beam_margin_ratio{device_id=\"$device\"}))[14d:5m])",
           "instant": true
         }
       ],
@@ -845,7 +845,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "last_over_time(foosball_beam_ambient_uA{device_id=\"$device\"}[14d])",
+          "expr": "last_over_time((max(foosball_beam_ambient_uA{device_id=\"$device\"}))[14d:5m])",
           "instant": true
         }
       ],
