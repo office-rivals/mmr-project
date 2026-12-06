@@ -81,7 +81,7 @@ const loadCardsFn = createServerFn({ method: 'GET' })
 
 const EXPIRED = 'This link has expired. Tap the badge on the scoreboard again.';
 const LINK_ERRORS: Record<number, string> = {
-  404: 'This link is not valid any more. Tap the badge on the scoreboard again.',
+  404: 'This link was already used or is no longer valid. If the badge isn’t linked, tap it on the scoreboard again.',
   410: EXPIRED,
   409: 'This badge is already linked to someone else. Ask an admin to remove it first.',
 };
@@ -161,7 +161,14 @@ function CardsPage() {
         data: { orgId: org.id, code: code!, membershipId: target?.id },
       }),
     onSuccess: async (result, target) => {
-      if (result.error) return setError(result.error);
+      if (result.error) {
+        setError(result.error);
+        // The API answered. A 404 can be the retry of a link whose answer was
+        // lost, so reload: the list and the link show what is true now.
+        if (Object.values(LINK_ERRORS).includes(result.error))
+          await router.invalidate();
+        return;
+      }
       setError(null);
       const table = link && link !== 'expired' ? link.tableName : 'the table';
       setLinked(
@@ -192,18 +199,21 @@ function CardsPage() {
     onError: () => setError('Failed to remove the badge'),
   });
 
+  // Why the link in the URL can't be used, if it can't.
+  const deadLink = link === 'expired' ? EXPIRED : !link && LINK_ERRORS[404];
+
   return (
     <div className="flex flex-col gap-6">
       <PageTitle>My badges</PageTitle>
-      {error && <Alert variant="destructive">{error}</Alert>}
+      {error && error !== deadLink && (
+        <Alert variant="destructive">{error}</Alert>
+      )}
       {linked && <Alert variant="success">{linked}</Alert>}
 
       {code &&
         !linked &&
-        (link === 'expired' ? (
-          <Alert variant="destructive">{EXPIRED}</Alert>
-        ) : !link ? (
-          <Alert variant="destructive">{LINK_ERRORS[404]}</Alert>
+        (!link || link === 'expired' ? (
+          <Alert variant="destructive">{deadLink}</Alert>
         ) : (
           <LinkBadge
             link={link}
