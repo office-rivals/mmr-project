@@ -424,6 +424,7 @@ function LeagueSubmitRoute({
       players={players}
       members={members}
       fallback={page}
+      onSaved={saved}
     />
   ) : (
     page

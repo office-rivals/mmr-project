@@ -55,8 +55,6 @@ const COLORS: Partial<Record<TableOccupancy['status'], string>> = {
 export function OccupancyBadge({ table }: { table: TableResponse }) {
   const { formatTime } = useLocaleFormatters();
   const { occupancy } = table;
-  // Older API responses have no occupancy yet.
-  if (!occupancy) return null;
   const color = COLORS[occupancy.status];
   return (
     <Badge

@@ -30,6 +30,7 @@ import {
   unassignedDevices,
 } from '@/features/foosball/device-health';
 import { LastSeen } from '@/features/foosball/last-seen';
+import { endLabel, otherEnd } from '@/features/foosball/live';
 import { OccupancyBadge } from '@/features/foosball/occupancy';
 import { useLocaleFormatters } from '@/hooks/use-locale-formatters';
 import { SOUND_VOLUMES } from '@/features/foosball/api';
@@ -164,33 +165,19 @@ const regenerateShortCodeFn = createServerFn({ method: 'POST' })
   .validator(
     (input: { orgSlug: string; tableId: string; code?: string }) => input
   )
-  .handler(async ({ data }): Promise<ActionResult> => {
+  .handler(({ data }) => {
     const code = data.code?.trim().toLowerCase() || undefined;
     if (code && !CUSTOM_CODE.test(code))
       return failServerAction(400, {
         error:
           'Use 3–32 lowercase letters, digits or dashes for the link code.',
       });
-    const org = await requireAdminOrg(data.orgSlug);
-    const { foosballApi: api } = await requireApiClientV3();
-    try {
-      await api.regenerateShortCode(org.id, data.tableId, code);
-      return {
-        success:
-          'New table link. Re-write the NFC sticker: the old link no longer works.',
-      };
-    } catch (err) {
-      const { status, message } = await getApiErrorDetails(
-        err,
-        'Request failed'
-      );
-      return failServerAction(status, {
-        error:
-          status === 409
-            ? `The link code '${code}' is already taken. Pick another.`
-            : message,
-      });
-    }
+    return adminAction(
+      data.orgSlug,
+      'New table link. Re-write the NFC sticker: the old link no longer works.',
+      (api, orgId) => api.regenerateShortCode(orgId, data.tableId, code),
+      `The link code '${code}' is already taken. Pick another.`
+    );
   });
 
 const assignDeviceFn = createServerFn({ method: 'POST' })
@@ -735,8 +722,7 @@ function TableCard({
       window.alert(`Table link: ${url}`);
     }
   };
-  const endLabel = (end: TableEnd | null) =>
-    end === 'A' ? table.endLabelA : end === 'B' ? table.endLabelB : '';
+  const label = (end?: TableEnd | null) => (end ? endLabel(table, end) : '');
 
   return (
     <Card>
@@ -750,8 +736,7 @@ function TableCard({
           <CardDescription>
             {leagueName(leagues, table)} · Teams: {table.endLabelA} ·{' '}
             {table.endLabelB}
-            {table.soundVolume != null &&
-              ` · Sound ${SOUND_VOLUMES[table.soundVolume].toLowerCase()}`}
+            {` · Sound ${SOUND_VOLUMES[table.soundVolume].toLowerCase()}`}
           </CardDescription>
         </div>
         <div className="flex gap-2">
@@ -766,78 +751,76 @@ function TableCard({
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        {table.shortCode && (
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-muted-foreground">NFC link:</span>
-            <code className="min-w-0 truncate font-mono">{url}</code>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted-foreground">NFC link:</span>
+          <code className="min-w-0 truncate font-mono">{url}</code>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label="Copy table link"
+            onClick={copyLink}
+          >
+            {copied ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+          </Button>
+          {/* Two-step: a new link breaks the sticker already on the table. */}
+          {confirmNewLink ? (
+            <form
+              className="flex w-full flex-wrap items-center gap-2"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const code = String(
+                  new FormData(event.currentTarget).get('code') ?? ''
+                ).trim();
+                if ((await onNewLink(code || undefined)).success)
+                  setConfirmNewLink(false);
+              }}
+            >
+              <Label htmlFor={`code-${table.id}`} className="sr-only">
+                Link code
+              </Label>
+              <Input
+                id={`code-${table.id}`}
+                name="code"
+                placeholder="e.g. table1 (empty: random)"
+                pattern="[a-z0-9\-]{3,32}"
+                title="3–32 lowercase letters, digits or dashes"
+                autoCapitalize="none"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => {
+                  e.target.value = e.target.value.toLowerCase();
+                }}
+                className="h-9 w-56"
+              />
+              <Button type="submit" variant="destructive" size="sm">
+                Make new link
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setConfirmNewLink(false)}
+              >
+                Cancel
+              </Button>
+              <span className="w-full text-destructive">
+                The current sticker stops working.
+              </span>
+            </form>
+          ) : (
             <Button
               variant="ghost"
               size="sm"
-              aria-label="Copy table link"
-              onClick={copyLink}
+              onClick={() => setConfirmNewLink(true)}
             >
-              {copied ? (
-                <Check className="h-3.5 w-3.5" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
+              New link
             </Button>
-            {/* Two-step: a new link breaks the sticker already on the table. */}
-            {confirmNewLink ? (
-              <form
-                className="flex w-full flex-wrap items-center gap-2"
-                onSubmit={async (event) => {
-                  event.preventDefault();
-                  const code = String(
-                    new FormData(event.currentTarget).get('code') ?? ''
-                  ).trim();
-                  if ((await onNewLink(code || undefined)).success)
-                    setConfirmNewLink(false);
-                }}
-              >
-                <Label htmlFor={`code-${table.id}`} className="sr-only">
-                  Link code
-                </Label>
-                <Input
-                  id={`code-${table.id}`}
-                  name="code"
-                  placeholder="e.g. table1 (empty: random)"
-                  pattern="[a-z0-9\-]{3,32}"
-                  title="3–32 lowercase letters, digits or dashes"
-                  autoCapitalize="none"
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(e) => {
-                    e.target.value = e.target.value.toLowerCase();
-                  }}
-                  className="h-9 w-56"
-                />
-                <Button type="submit" variant="destructive" size="sm">
-                  Make new link
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setConfirmNewLink(false)}
-                >
-                  Cancel
-                </Button>
-                <span className="w-full text-destructive">
-                  The current sticker stops working.
-                </span>
-              </form>
-            ) : (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => setConfirmNewLink(true)}
-              >
-                New link
-              </Button>
-            )}
-          </div>
-        )}
+          )}
+        </div>
         {editing && (
           <TableForm
             table={table}
@@ -869,8 +852,8 @@ function TableCard({
                 {/* One flex item, so a wrapped label flows as text. */}
                 <span>
                   {d.role === 'Goal'
-                    ? `${table.name} · guarded by ${endLabel(d.end ?? null)} · counts for ${endLabel(d.end === 'A' ? 'B' : 'A')}`
-                    : `Scoreboard · ${endLabel(d.end ?? null)} end`}
+                    ? `${table.name} · guarded by ${label(d.end)} · counts for ${label(otherEnd(d.end ?? 'B'))}`
+                    : `Scoreboard · ${label(d.end)} end`}
                   {/* The counter's debug screen says "End A": match it here. */}
                   {d.role === 'Goal' && d.end && (
                     <span className="text-muted-foreground">
@@ -994,9 +977,8 @@ function DeviceRow({
   const table: TableResponse | undefined =
     tables.find((t) => t.id === tableId) ?? tables[0];
   const id = device.deviceId;
-  const team = (e: TableEnd) =>
-    (e === 'A' ? table?.endLabelA : table?.endLabelB) ?? e;
-  const other: TableEnd = end === 'A' ? 'B' : 'A';
+  const team = (e: TableEnd) => (table ? endLabel(table, e) : e);
+  const other = otherEnd(end);
   return (
     <form
       className="grid items-end gap-3 rounded-md border p-3 sm:grid-cols-5"

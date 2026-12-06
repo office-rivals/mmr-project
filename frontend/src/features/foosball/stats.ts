@@ -1,12 +1,10 @@
+import { formatElapsed } from '@/lib/utils';
 import type { OfficeHours, StatValue } from './api';
 
 export const percent = (fraction: number) => `${Math.round(fraction * 100)}%`;
 
 /** Seconds as m:ss, e.g. 270 → "4:30". */
-export function mmss(seconds: number) {
-  const s = Math.round(seconds);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
+export const mmss = (seconds: number) => formatElapsed(Math.round(seconds));
 
 /**
  * The text for one number, plus a note when the sample is too small to trust

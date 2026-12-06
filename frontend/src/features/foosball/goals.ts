@@ -1,4 +1,5 @@
 import { MatchSource } from '@/api-v3/models';
+import { formatElapsed } from '@/lib/utils';
 import type { MatchResponse, MatchTeamPlayerResponse } from '@/api-v3/models';
 import type { MatchGoalResponse } from './api';
 
@@ -36,11 +37,9 @@ export function scorerLabel(match: MatchResponse, goal: MatchGoalResponse) {
 
 /** "m:ss" since the first goal (the match has no kick-off time). */
 export function sinceFirstGoal(at: string, firstAt: string) {
-  const s = Math.max(
-    0,
-    Math.round((Date.parse(at) - Date.parse(firstAt)) / 1000)
+  return formatElapsed(
+    Math.max(0, Math.round((Date.parse(at) - Date.parse(firstAt)) / 1000))
   );
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 /** The match page with its goal list, for table-scored matches only. */

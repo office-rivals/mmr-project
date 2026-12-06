@@ -5,6 +5,7 @@ import { TeamMemberField } from '@/components/play/team-member-field';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { readStorage, writeStorage } from '@/lib/storage';
+import { columns, endLabel, scoreOf } from './live';
 import type { NewPlayerDraft } from '@/components/play/new-player-dialog';
 import type { SlotValue } from '@/components/play/team-member-field';
 import type {
@@ -162,12 +163,9 @@ export function ClaimForm({
   );
   const sameAsLast = slotsFromMatch(previousMatch, players, teamSize);
   const complete = all.every((v) => v !== null);
-  const ends: TableEnd[] =
-    table.scoreboardLeftEnd === 'B' ? ['B', 'A'] : ['A', 'B'];
-
-  const label = (end: TableEnd) =>
-    end === 'A' ? table.endLabelA : table.endLabelB;
-  const score = (end: TableEnd) => (end === 'A' ? match.scoreA : match.scoreB);
+  const ends = columns(table);
+  const label = (end: TableEnd) => endLabel(table, end);
+  const score = (end: TableEnd) => scoreOf(match, end);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();

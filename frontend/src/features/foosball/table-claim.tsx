@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRouter } from '@tanstack/react-router';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { createServerFn } from '@tanstack/react-start';
 import { PageTitle } from '@/components/page-title';
 import { Alert } from '@/components/ui/alert';
@@ -96,12 +95,11 @@ export function TableClaim({
   players,
   members,
   fallback,
+  onSaved,
 }: {
   league: {
     orgId: string;
     leagueId: string;
-    orgSlug: string;
-    leagueSlug: string;
     leagueTeamSize: number;
     leaguePlayerId: string | null;
   };
@@ -110,9 +108,9 @@ export function TableClaim({
   players: LeaguePlayerResponse[];
   members: OrganizationMemberResponse[];
   fallback: ReactNode;
+  /** The submit page's after-save: refresh the league's data and go there. */
+  onSaved: () => Promise<void>;
 }) {
-  const router = useRouter();
-  const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
 
   // Loaded once per visit: a refetch on focus could swap the game under a
@@ -138,14 +136,7 @@ export function TableClaim({
       }),
     onSuccess: async (result) => {
       if (result.error) return setError(result.error);
-      await queryClient.invalidateQueries({
-        predicate: (q) =>
-          q.queryKey.includes(league.leagueId) ||
-          String(q.queryKey[0]).startsWith('foosball-'),
-      });
-      await router.navigate({
-        href: `/${league.orgSlug}/${league.leagueSlug}`,
-      });
+      await onSaved();
     },
     onError: () => setError('Failed to save the match'),
   });

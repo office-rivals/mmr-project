@@ -19,6 +19,7 @@ import { MembershipStatus } from '@/api-v3';
 import { HttpError } from '@/lib/http-error';
 import { failServerAction } from '@/lib/server/action-result';
 import { requireApiClientV3 } from '@/lib/server/apiClientV3';
+import { getPlayerDisplayName } from '@/lib/utils';
 import { rosterMessage } from '@/features/foosball/badges';
 import type { PlayerCardResponse, RosterResult } from '@/features/foosball/api';
 
@@ -28,9 +29,6 @@ const CODE = /^[0-9A-Za-z]{10}$/;
 type PendingLink = { tableName: string; expiresAt: string | null };
 /** Who a badge can be linked to; names only, no emails reach the page. */
 type Member = { id: string; name: string };
-
-const nameOf = (p: { displayName?: string | null; username?: string | null }) =>
-  p.displayName ?? p.username ?? 'Unknown';
 
 const statusOf = (err: unknown) =>
   (err as { response?: Response }).response?.status;
@@ -72,7 +70,7 @@ const loadCardsFn = createServerFn({ method: 'GET' })
         link && link !== 'expired'
           ? (await organizationMembersApi.listMembers(orgId))
               .filter((m) => m.status === MembershipStatus.Active)
-              .map((m) => ({ id: m.id, name: nameOf(m) }))
+              .map((m) => ({ id: m.id, name: getPlayerDisplayName(m) }))
               .sort((a, b) => a.name.localeCompare(b.name))
           : [];
       return { cards, link, members };
@@ -243,7 +241,8 @@ function CardsPage() {
                 Badge {i + 1}{' '}
                 <span className="text-sm text-muted-foreground">
                   linked {formatDate(card.createdAt)}
-                  {card.linkedBy && ` by ${nameOf(card.linkedBy)}`}
+                  {card.linkedBy &&
+                    ` by ${getPlayerDisplayName(card.linkedBy)}`}
                 </span>
               </span>
               <Button
