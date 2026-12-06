@@ -25,8 +25,8 @@ public interface ITableMatchService
     /// <summary><c>Hardware:DeviceUndoWindowSeconds</c>: served as <c>undo_window_s</c> and enforced on undo events.</summary>
     int UndoWindowSeconds { get; }
 
-    /// <returns>Null when the device is not an assigned scoreboard.</returns>
-    Task<ScoreboardStateResponse?> GetScoreboardStateAsync(Device device);
+    /// <param name="tableId">The scoreboard's table.</param>
+    Task<ScoreboardStateResponse> GetScoreboardStateAsync(Device device, Guid tableId);
 
     /// <returns>True when the table's state version differs from <paramref name="since"/> within <paramref name="wait"/>.</returns>
     Task<bool> WaitForChangeAsync(Guid tableId, long since, TimeSpan wait, CancellationToken cancellationToken);
@@ -408,13 +408,8 @@ public class TableMatchService(
         });
     }
 
-    public async Task<ScoreboardStateResponse?> GetScoreboardStateAsync(Device device)
+    public async Task<ScoreboardStateResponse> GetScoreboardStateAsync(Device device, Guid tableId)
     {
-        if (device is not { Claimed: true, Role: DeviceRole.Scoreboard, TableId: { } tableId })
-        {
-            return null;
-        }
-
         var table = await dbContext.FoosballTables.AsNoTracking().FirstAsync(t => t.Id == tableId);
         var match = await CurrentMatchAsync(tableId, track: false);
         var roster = await LoadRosterViewAsync(table, match);
@@ -536,9 +531,7 @@ public class TableMatchService(
             return (true, true);
         });
 
-        var state = await GetScoreboardStateAsync(device)
-                    ?? throw new NotFoundException("Device is not assigned to a table");
-        return (applied, state with { Scan = scan });
+        return (applied, await GetScoreboardStateAsync(device, tableId) with { Scan = scan });
     }
 
     public async Task<LiveTableResponse> StartNewGameAsync(Guid orgId, Guid tableId, bool save, long expectedVersion)

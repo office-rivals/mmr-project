@@ -164,8 +164,7 @@ public partial class DeviceApiController(ApiDbContext dbContext, ITableMatchServ
             return StatusCode(StatusCodes.Status304NotModified);
         }
 
-        var state = await tableMatchService.GetScoreboardStateAsync(device);
-        return state is null ? NotFound() : DeviceJsonResult(state);
+        return DeviceJsonResult(await tableMatchService.GetScoreboardStateAsync(device, tableId));
     }
 
     [HttpPost("devices/{deviceId}/scoreboard/actions")]
