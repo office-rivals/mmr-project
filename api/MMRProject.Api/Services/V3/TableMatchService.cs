@@ -1555,9 +1555,19 @@ public class TableMatchService(
                 logger.LogWarning(ex, "Auto-submit of table match {TableMatchId} failed; {Next}", candidate.Id,
                     invalid ? "left to the players" : "retrying in 1 min");
                 dbContext.ChangeTracker.Clear();
-                DateTimeOffset? retryAt = invalid ? null : now + TimeSpan.FromMinutes(1);
-                await dbContext.TableMatches.Where(m => m.Id == candidate.Id && m.AutoSubmitAt != null)
-                    .ExecuteUpdateAsync(s => s.SetProperty(m => m.AutoSubmitAt, retryAt));
+                // Under the table lock like every change: the board redraws (its countdown is over), and a
+                // schedule set since the failed attempt (an undo, then the winning goal again) is kept.
+                await MutateTableAsync(candidate.TableId, async _ =>
+                {
+                    var match = await dbContext.TableMatches.FirstOrDefaultAsync(m => m.Id == candidate.Id);
+                    if (match is not { Status: TableMatchStatus.Finished, AutoSubmitAt: { } at } || at > now)
+                    {
+                        return (0, false);
+                    }
+
+                    match.AutoSubmitAt = invalid ? null : DateTimeOffset.UtcNow + TimeSpan.FromMinutes(1);
+                    return (0, true);
+                });
             }
         }
 

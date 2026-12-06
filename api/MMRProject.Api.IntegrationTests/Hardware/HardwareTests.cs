@@ -1792,6 +1792,48 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
     }
 
     [Fact]
+    public async Task AutoSubmit_AFailedSubmit_RedrawsTheBoard()
+    {
+        var (t, board, goalA, cards) = await SetupLobbyAsync();
+        await FillLobbyAsync(board, t, cards[..4]);
+        await GenerateAsync(board, t);
+        for (var seq = 1; seq <= 10; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        // The MMR API is down: retried in a minute, and the board is told (its countdown had run out).
+        var pending = await GetBoard(board, t);
+        await DueNowAsync();
+        Factory.StubMmrCalculationApiClient.ThrowOnCalculate = true;
+        try
+        {
+            Assert.Equal(0, await SubmitDueAsync());
+        }
+        finally
+        {
+            Factory.StubMmrCalculationApiClient.ThrowOnCalculate = false;
+        }
+
+        var retrying = await GetBoard(board, t);
+        Assert.True(retrying.Version > pending.Version);
+        Assert.InRange(retrying.Match!.SubmitInS!.Value, 50, 60);
+
+        // A result that can't be rated is left to the players: no countdown any more.
+        using (var scope = Factory.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ApiDbContext>().TableMatches.Where(m => m.TableId == t.TableId)
+                .ExecuteUpdateAsync(s => s.SetProperty(m => m.ScoreB, 11));
+        }
+
+        await DueNowAsync();
+        Assert.Equal(0, await SubmitDueAsync());
+        var left = await GetBoard(board, t);
+        Assert.True(left.Version > retrying.Version);
+        Assert.Equal(("finished", true, null), (left.Match!.Status, left.NeedsClaim, left.Match.SubmitInS));
+    }
+
+    [Fact]
     public async Task AutoSubmit_IsOffAtZero_AndRunsByItselfWhenOn()
     {
         var (t, board, goalA, cards) = await SetupLobbyAsync();
