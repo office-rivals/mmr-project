@@ -105,6 +105,13 @@ it('tells a goal from an undo', () => {
   });
   expect(liveChange(match(), match())).toBeNull();
   expect(liveChange(match(), null)).toBeNull();
+  // A jump to another game that is already over is no goal just scored.
+  expect(
+    liveChange(
+      match(),
+      match({ id: 'm2', status: 'Finished', scoreA: 1, scoreB: 0 })
+    )
+  ).toBeNull();
 });
 
 it('marks the winner only once the game is over', () => {
@@ -130,6 +137,8 @@ it('tells the players why goals may not count', () => {
         },
         { end: 'A', role: 'Goal', lowBatt: false, lastSeenAt: ago(60_000) },
         { role: 'Scoreboard', lowBatt: false, lastSeenAt: ago(40 * 3.6e6) },
+        // Claimed but never heard from.
+        { end: 'B', role: 'Goal', lowBatt: false },
       ],
       now
     )
@@ -137,6 +146,7 @@ it('tells the players why goals may not count', () => {
     'Goal counter behind the White goalkeeper: battery low',
     'Ball stuck behind the Red goalkeeper?',
     'The scoreboard is offline',
+    'Goal counter behind the White goalkeeper is offline',
   ]);
   expect(deviceTroubleLines(table, [], now)).toEqual([]);
 });
