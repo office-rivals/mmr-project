@@ -37,6 +37,7 @@ import { failServerAction } from '@/lib/server/action-result';
 import { requireAdminOrg } from '@/lib/server/admin';
 import { getApiErrorDetails } from '@/lib/server/apiError';
 import { requireApiClientV3 } from '@/lib/server/apiClientV3';
+import { singleFlight } from '@/lib/single-flight';
 import type { LeagueResponse } from '@/api-v3';
 import type {
   BeamConfig,
@@ -302,30 +303,34 @@ function AdminHardwarePage() {
     (ActionResult & { scope: string }) | null
   >(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [once] = useState(singleFlight);
 
   /**
    * `scope` names where the message shows: the card or device that caused
    * it. A device's scope follows it between the unclaimed list and its table;
    * `successScope` is for an action whose card goes away (create, delete).
+   * One action at a time, up to and including the reload: a second click
+   * meanwhile (two tables, two token rotations) does nothing.
    */
   const act = async (
     scope: string,
     call: () => Promise<ActionResult>,
     successScope = scope
-  ) => {
-    let actionResult: ActionResult;
-    try {
-      actionResult = await call();
-    } catch {
-      actionResult = { error: 'Request failed. Please try again.' };
-    }
-    if (actionResult.success) await router.invalidate({ sync: true });
-    setResult({
-      ...actionResult,
-      scope: actionResult.success ? successScope : scope,
-    });
-    return actionResult;
-  };
+  ): Promise<ActionResult> =>
+    (await once(async () => {
+      let actionResult: ActionResult;
+      try {
+        actionResult = await call();
+      } catch {
+        actionResult = { error: 'Request failed. Please try again.' };
+      }
+      if (actionResult.success) await router.invalidate({ sync: true });
+      setResult({
+        ...actionResult,
+        scope: actionResult.success ? successScope : scope,
+      });
+      return actionResult;
+    })) ?? {};
   const message = (scope: string) => (
     <ActionMessage result={result?.scope === scope ? result : null} />
   );
