@@ -74,7 +74,9 @@ starts a new series when one of them changes and the old series keeps its last
 value for the rest of the window. The queries take the newest sample across a
 device's series (`last_over_time((max by (device_id) (…))[14d:5m])`, or `topk by
 (device_id)` on the sample timestamp where the labels are needed), so a new
-report shows up to 5 min late. Counters are shown as `increase(…[1d])`.
+report shows up to 5 min late. Counters are cumulative since power-on and are
+plotted as reported, one point per report: `increase()` needs two samples in
+its window and a device may report once a day.
 
 "Low battery" is the device's own flag (`foosball.battery.low`: below its warn
 level), on the dashboards and in the alert. The voltage colours are the firmware
@@ -89,7 +91,7 @@ steps in both dashboards.
   come from the `goal counted` log records, and the table is the device's
   `table_id`, or its `device_id` until it is configured.
 - **Device:** battery, last seen, RSSI, wake count, and identity. It also shows
-  battery and Wi-Fi (RSSI and connect time) over time, problems per rolling 24 h
+  battery and Wi-Fi (RSSI and connect time) over time, problem counters since power-on
   (rejected beam blocks, stuck-beam events, queue drops, Wi-Fi retries and
   dropped logs), boots by reset reason, and the device's logs with a level
   filter. Goal counters also get beam health, mode, margin and ambient light,

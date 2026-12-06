@@ -500,7 +500,7 @@
     {
       "id": 8,
       "type": "timeseries",
-      "title": "Problems per rolling 24 h",
+      "title": "Problem counters since power-on",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -518,7 +518,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(foosball_beam_rejected_blocks_total{device_id=\"$device\"}[1d]))",
+          "expr": "max(max_over_time(foosball_beam_rejected_blocks_total{device_id=\"$device\"}[$__interval]))",
           "legendFormat": "beam_rejected_blocks"
         },
         {
@@ -527,7 +527,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(foosball_beam_stuck_events_total{device_id=\"$device\"}[1d]))",
+          "expr": "max(max_over_time(foosball_beam_stuck_events_total{device_id=\"$device\"}[$__interval]))",
           "legendFormat": "beam_stuck_events"
         },
         {
@@ -536,7 +536,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(foosball_queue_dropped_total{device_id=\"$device\"}[1d]))",
+          "expr": "max(max_over_time(foosball_queue_dropped_total{device_id=\"$device\"}[$__interval]))",
           "legendFormat": "queue_dropped"
         },
         {
@@ -545,7 +545,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(foosball_wifi_retries_total{device_id=\"$device\"}[1d]))",
+          "expr": "max(max_over_time(foosball_wifi_retries_total{device_id=\"$device\"}[$__interval]))",
           "legendFormat": "wifi_retries"
         },
         {
@@ -554,11 +554,11 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(foosball_log_dropped_total{device_id=\"$device\"}[1d]))",
+          "expr": "max(max_over_time(foosball_log_dropped_total{device_id=\"$device\"}[$__interval]))",
           "legendFormat": "log_dropped"
         }
       ],
-      "description": "Counters are cumulative since power-on and exported per session; increase() over 24 h tolerates the gaps and battery swaps.",
+      "description": "The counters as reported: cumulative since power-on, one point per report (session end or heartbeat). A step up is what happened since the previous report; a drop to 0 is a power-on (cells swapped).",
       "fieldConfig": {
         "defaults": {
           "unit": "none",
