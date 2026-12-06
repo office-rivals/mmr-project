@@ -29,6 +29,7 @@ import {
   lastGoalText,
   liveChange,
   nameOf,
+  newGameVersion,
   scoreOf,
   statusLine,
   undoneText,
@@ -55,6 +56,7 @@ type Ids = { orgId: string; leagueId: string; tableId: string };
 const LONG_POLL_WAIT_S = 5;
 const STALE_AFTER_MS = 10_000;
 const UNDONE_SHOWN_MS = 4_000;
+const SCORE_CHANGED = 'The score changed, check it and try again.';
 
 const loadTableFn = createServerFn({ method: 'GET' })
   .validator((ids: Ids) => ids)
@@ -109,7 +111,7 @@ const newGameFn = createServerFn({ method: 'POST' })
         return failServerAction(status, {
           error:
             status === 409
-              ? 'The score changed, check it and try again.'
+              ? SCORE_CHANGED
               : 'That didn’t work. Please try again.',
         });
       }
@@ -267,9 +269,10 @@ function TablePage() {
   const { formatTime } = useLocaleFormatters();
   const ids = { orgId: league.orgId, leagueId: league.leagueId, tableId };
   const [error, setError] = useState<string | null>(null);
-  // The answer New game was pressed on. The dialog shows and sends that one,
-  // so a later poll can't change which game or score it acts on: the API
-  // refuses the version once anything at the table has moved.
+  // The answer New game was pressed on. The dialog shows that game, and
+  // Save / Throw it away only go ahead while it is still the game and score
+  // at the table (newGameVersion), so a later poll can't change what they
+  // act on.
   const [confirming, setConfirming] = useState<LiveTableResponse | null>(null);
   const [undone, setUndone] = useState<{ text: string; until: number }>();
   const now = useNow();
@@ -342,6 +345,13 @@ function TablePage() {
     },
     onError: () => setError('That didn’t work. Please try again.'),
   });
+
+  const endGame = (save: boolean) => {
+    const version = confirming && newGameVersion(confirming, live);
+    if (version != null) return newGame.mutate({ save, version });
+    setConfirming(null);
+    setError(SCORE_CHANGED);
+  };
 
   const link = useMutation({
     mutationFn: (activeMatchId: string) =>
@@ -465,9 +475,7 @@ function TablePage() {
             <DialogFooter className="gap-2">
               <Button
                 disabled={newGame.isPending}
-                onClick={() =>
-                  newGame.mutate({ save: true, version: confirming.version })
-                }
+                onClick={() => endGame(true)}
               >
                 Save{' '}
                 {ends.map((end) => scoreOf(confirming.match!, end)).join(' : ')}
@@ -475,9 +483,7 @@ function TablePage() {
               <Button
                 variant="destructive"
                 disabled={newGame.isPending}
-                onClick={() =>
-                  newGame.mutate({ save: false, version: confirming.version })
-                }
+                onClick={() => endGame(false)}
               >
                 Throw it away
               </Button>

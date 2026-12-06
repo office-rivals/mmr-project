@@ -4,11 +4,16 @@ import {
   deviceTroubleLines,
   lastGoalText,
   liveChange,
+  newGameVersion,
   statusLine,
   undoneText,
   winner,
 } from './live';
-import type { TableMatchResponse, TableResponse } from './api';
+import type {
+  LiveTableResponse,
+  TableMatchResponse,
+  TableResponse,
+} from './api';
 
 const now = Date.parse('2026-10-17T10:00:00Z');
 const ago = (ms: number) => new Date(now - ms).toISOString();
@@ -149,4 +154,21 @@ it('tells the players why goals may not count', () => {
     'Goal counter behind the White goalkeeper is offline',
   ]);
   expect(deviceTroubleLines(table, [], now)).toEqual([]);
+});
+
+it('lets New game through only for the game and score its dialog showed', () => {
+  const answer = (version: number, m: TableMatchResponse | null) =>
+    ({ version, match: m }) as LiveTableResponse;
+  const shown = answer(7, match());
+
+  // Something else moved the version (a badge scan, a claim of the last
+  // game): the same game goes ahead, on the version the table has now.
+  expect(newGameVersion(shown, answer(9, match()))).toBe(9);
+
+  expect(newGameVersion(shown, answer(8, match({ scoreB: 3 })))).toBeNull();
+  expect(newGameVersion(shown, answer(8, match({ id: 'm2' })))).toBeNull();
+  expect(
+    newGameVersion(shown, answer(8, match({ status: 'Finished' })))
+  ).toBeNull();
+  expect(newGameVersion(shown, answer(8, null))).toBeNull();
 });

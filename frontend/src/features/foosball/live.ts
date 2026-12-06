@@ -1,6 +1,7 @@
 import { SILENT_AFTER_MS } from './format';
 import type {
   LiveDevice,
+  LiveTableResponse,
   TableEnd,
   TableMatchResponse,
   TablePlayerResponse,
@@ -106,6 +107,28 @@ export const undoneText = (
   end: TableEnd,
   match: Scores
 ) => `Goal for ${endLabel(table, end)} undone · now ${scoreText(table, match)}`;
+
+/**
+ * The version New game sends, or null when the game its dialog showed is no
+ * longer the one at the table (another game, score or status). Compared by
+ * what the dialog showed, not by version: that also moves on a badge scan or
+ * a claim of the previous game, which must not refuse the action.
+ */
+export function newGameVersion(
+  shown: LiveTableResponse,
+  live: LiveTableResponse
+): number | null {
+  const was = shown.match;
+  const is = live.match;
+  return was &&
+    is &&
+    is.id === was.id &&
+    is.status === was.status &&
+    is.scoreA === was.scoreA &&
+    is.scoreB === was.scoreB
+    ? live.version
+    : null;
+}
 
 export type LiveChange = { type: 'goal' | 'undo'; end: TableEnd };
 
