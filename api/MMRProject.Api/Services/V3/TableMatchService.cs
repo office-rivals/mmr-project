@@ -58,6 +58,13 @@ public interface ITableMatchService
 
     /// <summary>Rates the finished linked matches whose auto-submit time has come. Safe to run on every replica.</summary>
     Task<int> SubmitDueMatchesAsync();
+
+    /// <summary>
+    /// Runs <paramref name="action"/> with the table row locked, bumping its state version when it changed
+    /// something. Every change to a table or its matches goes through here, so goals, actions, claims and
+    /// admin edits on one table are serialised and a version never repeats.
+    /// </summary>
+    Task<T> MutateTableAsync<T>(Guid tableId, Func<FoosballTable, Task<(T Result, bool Changed)>> action);
 }
 
 /// <summary>A table match by its rated match (in a league), or by its own id.</summary>
@@ -1591,11 +1598,7 @@ public class TableMatchService(
 
     // ---- Helpers ----
 
-    /// <summary>
-    /// Runs <paramref name="action"/> with the table row locked. Every change to a table's matches goes
-    /// through here, so goals, actions and claims on one table are serialised.
-    /// </summary>
-    private async Task<T> MutateTableAsync<T>(Guid tableId, Func<FoosballTable, Task<(T Result, bool Changed)>> action)
+    public async Task<T> MutateTableAsync<T>(Guid tableId, Func<FoosballTable, Task<(T Result, bool Changed)>> action)
     {
         await using var transaction = await dbContext.Database.BeginTransactionAsync();
         var table = await dbContext.FoosballTables

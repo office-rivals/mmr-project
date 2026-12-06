@@ -634,6 +634,31 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         Assert.Equal(other.Id, (await ReadJsonAsync<TableResponse>(moved))!.LeagueId);
     }
 
+    [Fact]
+    public async Task AdminEdits_RacingGoals_NeverRepeatAStateVersion()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        var goalB = await ClaimAsync(t, DeviceRole.Goal, TableEnd.B);
+        var board = await ClaimAsync(t, DeviceRole.Scoreboard, TableEnd.A);
+        AuthenticateAs("owner");
+        var seq = 0;
+        for (var round = 0; round < 10; round++)
+        {
+            var before = (await GetBoard(board, t)).Version;
+            var edit = Client.PutAsJsonAsync($"{t.Admin}/tables/{t.TableId}",
+                new UpsertTableRequest { Name = $"Table {round}", LeagueId = t.League.Id });
+            var goals = new[] { PostGoal(goalA, t, ++seq), PostGoal(goalB, t, ++seq), PostGoal(goalA, t, ++seq) };
+            Assert.Equal(HttpStatusCode.OK, (await edit).StatusCode);
+            Assert.All(await Task.WhenAll(goals), goal => Assert.Equal(HttpStatusCode.Created, goal.StatusCode));
+
+            // Four committed changes are four versions: a poller on any of them sees the next.
+            var after = (await GetBoard(board, t)).Version;
+            Assert.Equal(before + 4, after);
+            await PostAction(board, t, new { type = "new_game", expected_version = after, save = false });
+        }
+    }
+
     // ---- Linked active match ----
 
     [Fact]
