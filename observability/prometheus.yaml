@@ -8,7 +8,6 @@ global:
   scrape_native_histograms: true
 otlp:
   promote_all_resource_attributes: true
-  keep_identifying_resource_attributes: true
 storage:
   tsdb:
     out_of_order_time_window: 14d
