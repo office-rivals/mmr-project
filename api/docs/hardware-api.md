@@ -49,8 +49,8 @@ The API serves the table hardware (goal counters and scoreboards) and the app sc
   - Scoreboard "New game": on a live match, **Save** finishes it (the board shows the result and its
     claim QR) and **Discard** throws it away (a linked match restarts at 0 : 0 with the same teams).
     On a finished linked match it is a **rematch**: the same teams at the same ends, at 0 : 0. On a
-    finished unlinked match it starts a new game: the lobby when the table can scan players in,
-    otherwise a live 0 : 0 match.
+    finished unlinked match (or a linked one of the league the table has since moved from) it starts a
+    new game: the lobby when the table can scan players in, otherwise a live 0 : 0 match.
   - It **finishes** when a team reaches the league's winning score, on "New game → Save", on a
     "sleep" status from a table device (no activity for 2 min), or after
     `Hardware:LiveMatchTimeoutMinutes` (default 30) with no activity. A match that ends at 0 : 0 is
@@ -66,7 +66,14 @@ The API serves the table hardware (goal counters and scoreboards) and the app sc
     left to the players instead). Otherwise players confirm a linked match in the app (claim), or by
     pressing "New game" (or tapping a card) on the scoreboard once it is finished with a valid result.
     A table-made match with an invalid result is unlinked at that point instead, and stays claimable
-    as an unclaimed match.
+    as an unclaimed match. If the rating itself fails then (the MMR API is down), the board still
+    moves on and the game is rated by the minute retry.
+  - Submitting the linked active match **in the app** rates the table game too: it is `Submitted` with
+    that match, not claimable again. Cancelling it there unlinks the game, which stays claimable.
+  - A finished table-made game that is **left behind** unconfirmed (a goal starts the next game, a
+    match is linked in the app, or the table is deleted) gives up its active match, so its players can
+    queue again; it stays claimable as an unclaimed match. One waiting for its auto-submit is still
+    rated, unless that finds the result invalid.
   - **Rated on the board**: a finished match with `needs_claim == false` is in MMR. Don't use
     `claim_url == null` for that: it is also null when no public frontend URL is configured.
 - **Goal attribution — an accepted goal is never dropped** (deduplicated on `event_id`):
@@ -76,9 +83,13 @@ The API serves the table hardware (goal counters and scoreboards) and the app sc
      the live match's start, or older than now when no match is live. A queued goal goes to the
      claimable finished match whose span (±60 s) contains it, and that match's score changes.
   3. A goal that fits nowhere is kept as an **orphan**. That covers a queued goal that matches no
-     game, a goal from an unassigned device, and a goal tagged with another table. Each orphan is
+     game, a goal from an unassigned device, and a goal tagged with another table (queued before its
+     counter was moved; listed under the table it names). Each orphan is
      logged as a warning (`Orphan goal ...`, exported as an OTel log record) and listed under
      `GET /admin/orphan-goals`.
+  4. A goal counts at the goal its event names (`goal`, `A`/`B` as configured when it was counted),
+     so one queued before its counter was moved to the table's other end still scores for the right
+     team. Without one, the counter's current end is used.
 - **Scoreboard orientation**: a reader faces the board, so they look towards its end. Players keep
   their own goal on their left hand (the goalie rod), so the team that **defends the board's end is
   on its left half**. `scoreboardLeftEnd` (= the scoreboard's end) gives that end, so the app can
@@ -145,7 +156,8 @@ the code's org. Otherwise, or for an unknown code, it returns 404.
 It returns `200 ShortLinkResponse`. For `kind: "Table"`, `path` is as in the table above. For
 `kind: "Card"`, it is
 `/<orgSlug>/cards?code=<code>` (the code `POST /me/cards` takes), and `cardLinkExpiresAt` is set.
-A card code resolves until it is used (then 404) or expires (then 410: scan the card again).
+A card code resolves until it is used (then 404) or expires (then 410: scan the card again; 404 once
+the cleanup has removed the expired code, so treat a 404 the same way).
 The league is the rated match's league, else the table's league.
 
 ## Scan-in (device API)
@@ -241,6 +253,10 @@ X-Enrolment-Token: <org enrolment token>
 Unclaimed/unassigned: `config` → 404, `scoreboard` → 404, undo events → 201 (no effect), goal events → 201 (stored, no match
 effect), status → 204.
 
+A body the contract doesn't allow → 400, which a device drops instead of retrying: malformed JSON, a
+null for a required string, an enum sent as a number, an `event_id` or `firmware_version` too long to
+store. An `occurred_at` with a UTC offset is taken as that instant.
+
 ## App API
 
 Base: `/api/v3/organizations/{orgId}`. Policies: **Member** = active org member, **League** = league
@@ -257,7 +273,7 @@ access (league player, or moderator and up), **Mod** = Moderator or Owner, **Own
 | GET | `/tables/stats?from=&to=&tz=` | Member | → `TablesStatsOverviewResponse`: every table's headline numbers |
 | GET | `/table-matches?tableId=` | Member | → `TableMatchResponse[]`: claimable matches (finished, unsubmitted, unlinked, within the claim window), newest first. `tableId` is optional. |
 | POST | `/leagues/{leagueId}/table-matches/{tableMatchId}/claim` | League | `ClaimTableMatchRequest` → `MatchResponse` (the new match, `source: "Table"`). 400 when `leagueId` isn't the table's league. |
-| POST | `/leagues/{leagueId}/active-matches/{activeMatchId}/link-table` | League | `LinkTableRequest` → `LiveTableResponse`. 400 when the table plays in another league. |
+| POST | `/leagues/{leagueId}/active-matches/{activeMatchId}/link-table` | League | `LinkTableRequest` → `LiveTableResponse`. 400 when the table plays in another league. One open game holds an active match: a finished game that had it (on any table) gives it up and stays claimable as an unlinked one. 409 when it is live on another table, or its finished game is waiting for the auto-submit. |
 
 **Claim**: you can claim a `Live` or `Finished` match. A live one is finished first.
 - **Unclaimed** match: `teams` is required, with exactly one entry for end `A` and one for end `B`.
@@ -365,7 +381,7 @@ table's roster at once: `PlayerCardResponse.rosterResult` says how (`Joined`, `A
 | Method | Path | Policy | Body → Response |
 |--------|------|--------|-----------------|
 | GET | `/me/cards` | Member | → `PlayerCardResponse[]` (the caller's, oldest first, including ones others linked for them) |
-| POST | `/me/cards` | Member | `LinkCardRequest { code, membershipId? }` → 201 `PlayerCardResponse`. Links the card behind the scoreboard's card code to the caller, or to `membershipId` (any active member of the org: any member may link a badge for someone), and uses up the code. The card's owner joins the table's roster (`rosterResult`). 404 unknown code or not an active member, 410 expired (scan again), 409 card already linked to someone else. |
+| POST | `/me/cards` | Member | `LinkCardRequest { code, membershipId? }` → 201 `PlayerCardResponse`. Links the card behind the scoreboard's card code to the caller, or to `membershipId` (any active member of the org: any member may link a badge for someone), and uses up the code. The card's owner joins the table's roster (`rosterResult`). 404 unknown code or not an active member, 410 expired (scan again; 404 once the expired code is cleaned up), 409 card already linked to someone else. |
 | DELETE | `/me/cards/{cardId}` | Member | → 204 (404 if it isn't the caller's). The owner can always delete a badge, whoever linked it. |
 
 ### Admin (Mod unless noted)

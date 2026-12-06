@@ -24,7 +24,8 @@ namespace MMRProject.Api.Controllers.V3;
 public partial class DeviceApiController(ApiDbContext dbContext, ITableMatchService tableMatchService)
     : ControllerBase
 {
-    [GeneratedRegex("^fb-[0-9a-f]{12}-[0-9a-f]{8}-[0-9]+$")]
+    // The sequence number is bounded (a uint64 at most), so an id always fits its column.
+    [GeneratedRegex("^fb-[0-9a-f]{12}-[0-9a-f]{8}-[0-9]{1,20}$")]
     private static partial Regex EventIdPattern();
 
     [GeneratedRegex("^([0-9A-Fa-f]{8}|[0-9A-Fa-f]{14}|[0-9A-Fa-f]{20})$")]
@@ -122,23 +123,25 @@ public partial class DeviceApiController(ApiDbContext dbContext, ITableMatchServ
         var device = await CurrentDeviceAsync(deviceId);
         if (device is null) return StatusCode(StatusCodes.Status403Forbidden);
 
-        using var body = await JsonDocument.ParseAsync(Request.Body);
-        DeviceStatusRequest? request;
+        DeviceStatusRequest? request = null;
+        var rawJson = "";
         try
         {
+            using var body = await JsonDocument.ParseAsync(Request.Body);
             request = body.RootElement.Deserialize<DeviceStatusRequest>(DeviceJson.Options);
+            rawJson = body.RootElement.GetRawText();
         }
         catch (JsonException)
         {
-            request = null;
         }
 
-        if (request is null || request.DeviceId != deviceId)
+        // 64: the firmware_version column.
+        if (request is null || request.DeviceId != deviceId || request.FirmwareVersion.Length > 64)
         {
             return BadRequest();
         }
 
-        await tableMatchService.RecordStatusAsync(device, request, body.RootElement.GetRawText());
+        await tableMatchService.RecordStatusAsync(device, request, rawJson);
         return NoContent();
     }
 
@@ -161,8 +164,7 @@ public partial class DeviceApiController(ApiDbContext dbContext, ITableMatchServ
             return StatusCode(StatusCodes.Status304NotModified);
         }
 
-        var state = await tableMatchService.GetScoreboardStateAsync(device);
-        return state is null ? NotFound() : DeviceJsonResult(state);
+        return DeviceJsonResult(await tableMatchService.GetScoreboardStateAsync(device, tableId));
     }
 
     [HttpPost("devices/{deviceId}/scoreboard/actions")]

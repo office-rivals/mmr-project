@@ -257,8 +257,9 @@ public class TableStatsService(ApiDbContext dbContext, IConfiguration configurat
         }
 
         var now = DateTimeOffset.UtcNow;
-        var end = to ?? now;
-        var start = from ?? end - DefaultWindow;
+        // In UTC: the window is compared with timestamptz columns, which take no other offset.
+        var end = (to ?? now).ToUniversalTime();
+        var start = (from ?? end - DefaultWindow).ToUniversalTime();
         if (start >= end || end - start > TimeSpan.FromDays(366))
         {
             throw new InvalidArgumentException("'from' must be before 'to', at most a year apart");

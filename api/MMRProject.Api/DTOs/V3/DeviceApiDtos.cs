@@ -11,8 +11,11 @@ public static class DeviceJson
     public static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
+        // Enums by name only: a number would be accepted here and then stored as sent (the raw status).
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower, allowIntegerValues: false) },
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+        // An explicit null for a non-nullable property is a malformed body (400), not a value to pass on.
+        RespectNullableAnnotations = true,
     };
 }
 

@@ -31,7 +31,11 @@ public interface IHardwareAdminService
     Task RevokeEnrolmentTokenAsync(Guid orgId);
 }
 
-public class HardwareAdminService(ApiDbContext dbContext, IConfiguration configuration) : IHardwareAdminService
+public class HardwareAdminService(
+    ApiDbContext dbContext,
+    IConfiguration configuration,
+    ITableMatchService tableMatchService,
+    IV3MatchMakingService matchMakingService) : IHardwareAdminService
 {
     public async Task<List<TableResponse>> ListTablesAsync(Guid orgId)
     {
@@ -60,23 +64,21 @@ public class HardwareAdminService(ApiDbContext dbContext, IConfiguration configu
 
     public async Task<TableResponse> UpdateTableAsync(Guid orgId, Guid tableId, UpsertTableRequest request)
     {
-        var table = await FindTableAsync(orgId, tableId);
-        await ApplyAsync(orgId, table, request);
         // Labels and the league (table_url) show on the scoreboard.
-        table.StateVersion++;
-        await dbContext.SaveChangesAsync();
+        var table = await ChangeTableAsync(orgId, tableId, table => ApplyAsync(orgId, table, request));
         return await HardwareMapping.MapTableAsync(dbContext, configuration, table);
     }
 
     public async Task<TableResponse> SetTableShortCodeAsync(Guid orgId, Guid tableId, string? code)
     {
-        var table = await FindTableAsync(orgId, tableId);
-        if (code is null)
+        var table = await ChangeTableAsync(orgId, tableId, async table =>
         {
-            table.ShortCode = ShortCode.New();
-        }
-        else
-        {
+            if (code is null)
+            {
+                table.ShortCode = ShortCode.New();
+                return;
+            }
+
             var custom = code.Trim().ToLowerInvariant();
             if (!ShortCode.CustomPattern().IsMatch(custom))
             {
@@ -95,21 +97,27 @@ public class HardwareAdminService(ApiDbContext dbContext, IConfiguration configu
             }
 
             table.ShortCode = custom;
-        }
-
-        table.StateVersion++;
-        await dbContext.SaveChangesAsync();
+        });
         return await HardwareMapping.MapTableAsync(dbContext, configuration, table);
     }
 
-    public async Task DeleteTableAsync(Guid orgId, Guid tableId)
-    {
-        var table = await FindTableAsync(orgId, tableId);
-        await dbContext.Devices.Where(d => d.TableId == tableId)
-            .ExecuteUpdateAsync(s => s.SetProperty(d => d.ConfigVersion, d => d.ConfigVersion + 1));
-        dbContext.FoosballTables.Remove(table);
-        await dbContext.SaveChangesAsync();
-    }
+    public Task DeleteTableAsync(Guid orgId, Guid tableId) =>
+        ChangeTableAsync(orgId, tableId, async table =>
+        {
+            await dbContext.Devices.Where(d => d.TableId == tableId)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.ConfigVersion, d => d.ConfigVersion + 1));
+            // Its games go with it. The active matches it made for them would stay, and keep their players
+            // out of the queue.
+            var ownedActiveMatches = await dbContext.TableMatches
+                .Where(m => m.TableId == tableId && m.OwnsActiveMatch && m.ActiveMatchId != null)
+                .Select(m => m.ActiveMatchId!.Value).Distinct().ToListAsync();
+            foreach (var activeMatchId in ownedActiveMatches)
+            {
+                await matchMakingService.DeleteActiveMatchAsync(activeMatchId);
+            }
+
+            dbContext.FoosballTables.Remove(table);
+        });
 
     public async Task<List<DeviceResponse>> ListDevicesAsync(Guid orgId)
     {
@@ -263,6 +271,22 @@ public class HardwareAdminService(ApiDbContext dbContext, IConfiguration configu
                 .ExecuteUpdateAsync(s => s.SetProperty(d => d.ConfigVersion, d => d.ConfigVersion + 1));
         }
     }
+
+    /// <summary>
+    /// Changes a table under its row lock, as its goals and board actions do: a league change then sees no
+    /// game start between its check and its save, and the state version the boards poll on never repeats.
+    /// </summary>
+    private Task<FoosballTable> ChangeTableAsync(Guid orgId, Guid tableId, Func<FoosballTable, Task> change) =>
+        tableMatchService.MutateTableAsync(tableId, async table =>
+        {
+            if (table.OrganizationId != orgId)
+            {
+                throw new NotFoundException("Table not found");
+            }
+
+            await change(table);
+            return (table, true);
+        });
 
     private async Task<FoosballTable> FindTableAsync(Guid orgId, Guid tableId) =>
         await dbContext.FoosballTables.FirstOrDefaultAsync(t => t.Id == tableId && t.OrganizationId == orgId)

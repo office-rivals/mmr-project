@@ -25,7 +25,10 @@ public class TableGoal : TenantEntity
 
     public Guid? TableMatchId { get; set; }
 
-    /// <summary>The device's table when the goal arrived (null for an unassigned device).</summary>
+    /// <summary>
+    /// The device's table when the goal arrived (null for an unassigned device); for an
+    /// <see cref="V3.OrphanReason.OtherTable"/> orphan, the table the event names when it is one of the org's.
+    /// </summary>
     public Guid? TableId { get; set; }
 
     public OrphanReason? OrphanReason { get; set; }

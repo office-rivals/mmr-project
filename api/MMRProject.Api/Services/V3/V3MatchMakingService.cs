@@ -308,6 +308,8 @@ public class V3MatchMakingService(
 
     public async Task CancelActiveMatchAsync(Guid orgId, Guid leagueId, Guid activeMatchId)
     {
+        await using var transaction = await dbContext.Database.BeginTransactionAsync();
+        await LockLinkedTablesAsync(activeMatchId);
         var activeMatch = await dbContext.V3ActiveMatches
             .Where(am => am.Id == activeMatchId && am.LeagueId == leagueId)
             .Include(am => am.PendingMatch)
@@ -324,14 +326,21 @@ public class V3MatchMakingService(
 
         await EnsureCanMutateActiveMatchAsync(orgId, leagueId, activeMatch);
 
-        RemoveActiveMatch(activeMatch);
+        await RemoveActiveMatchAsync(activeMatch, null);
         await dbContext.SaveChangesAsync();
+        await transaction.CommitAsync();
     }
 
     public async Task<MatchResponse> SubmitActiveMatchResultAsync(Guid orgId, Guid leagueId, Guid activeMatchId,
         SubmitActiveMatchResultRequest request, Guid? submittedByMembershipId = null,
         MatchSource source = MatchSource.Matchmaking)
     {
+        // One transaction (the caller's, when a table match submits under its table lock), so the result is
+        // rated, the active match removed and its table games settled together.
+        await using var transaction = dbContext.Database.CurrentTransaction is null
+            ? await dbContext.Database.BeginTransactionAsync()
+            : null;
+        await LockLinkedTablesAsync(activeMatchId);
         var activeMatch = await dbContext.V3ActiveMatches
             .Where(am => am.Id == activeMatchId && am.LeagueId == leagueId)
             .Include(am => am.PendingMatch)
@@ -377,8 +386,12 @@ public class V3MatchMakingService(
         var matchResponse = await matchesService.SubmitMatchAsync(orgId, leagueId, submitRequest,
             source, submittedByMembershipId);
 
-        RemoveActiveMatch(activeMatch);
+        await RemoveActiveMatchAsync(activeMatch, matchResponse.Id);
         await dbContext.SaveChangesAsync();
+        if (transaction is not null)
+        {
+            await transaction.CommitAsync();
+        }
 
         return matchResponse;
     }
@@ -415,7 +428,7 @@ public class V3MatchMakingService(
             .FirstOrDefaultAsync(am => am.Id == activeMatchId);
         if (activeMatch is not null)
         {
-            RemoveActiveMatch(activeMatch);
+            await RemoveActiveMatchAsync(activeMatch, null);
         }
     }
 
@@ -476,7 +489,21 @@ public class V3MatchMakingService(
         return pendingMatch;
     }
 
-    private void RemoveActiveMatch(V3ActiveMatch activeMatch)
+    /// <summary>
+    /// Takes the row lock of the table playing this active match and bumps its state version, as
+    /// <c>TableMatchService.MutateTableAsync</c> does: a submit or cancel in the app is then serialised with
+    /// the table's goals, claims and auto-submit, and its board redraws (within its 2 s re-check). One table:
+    /// only one open game holds an active match (<c>TableMatchService.LinkActiveMatchAsync</c>).
+    /// </summary>
+    private Task LockLinkedTablesAsync(Guid activeMatchId) =>
+        dbContext.FoosballTables
+            .Where(t => dbContext.TableMatches.Any(m =>
+                m.TableId == t.Id && m.ActiveMatchId == activeMatchId &&
+                (m.Status == TableMatchStatus.Live || m.Status == TableMatchStatus.Finished)))
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.StateVersion, t => t.StateVersion + 1));
+
+    /// <param name="ratedMatchId">The match its result was rated as; null when it ends without one.</param>
+    private async Task RemoveActiveMatchAsync(V3ActiveMatch activeMatch, Guid? ratedMatchId)
     {
         var pendingMatch = activeMatch.PendingMatch;
 
@@ -489,6 +516,27 @@ public class V3MatchMakingService(
         dbContext.PendingMatchAcceptances.RemoveRange(pendingMatch.Acceptances);
         dbContext.V3ActiveMatches.Remove(activeMatch);
         dbContext.V3PendingMatches.Remove(pendingMatch);
+
+        // The table games it was linked to lose the link with it (the foreign key nulls it). Whoever ends
+        // the active match, a rated game must not stay claimable (it would be rated twice), and no game may
+        // keep an auto-submit for a match that is gone.
+        var tableMatches = (await dbContext.TableMatches.Where(m => m.ActiveMatchId == activeMatch.Id).ToListAsync())
+            .Where(m => m.Status is TableMatchStatus.Live or TableMatchStatus.Finished)
+            .OrderByDescending(m => m.StartedAt).ThenByDescending(m => m.CreatedAt)
+            .ToList();
+        foreach (var tableMatch in tableMatches)
+        {
+            tableMatch.AutoSubmitAt = null;
+            tableMatch.OwnsActiveMatch = false;
+        }
+
+        // One game: linking the match again makes an earlier game give it up. Should there be more, the newest.
+        if (ratedMatchId is not null && tableMatches.FirstOrDefault() is { } played)
+        {
+            played.Status = TableMatchStatus.Submitted;
+            played.MatchId = ratedMatchId;
+            played.EndedAt ??= DateTimeOffset.UtcNow;
+        }
     }
 
     private async Task<LeaguePlayer> GetCurrentLeaguePlayerAsync(Guid orgId, Guid leagueId)

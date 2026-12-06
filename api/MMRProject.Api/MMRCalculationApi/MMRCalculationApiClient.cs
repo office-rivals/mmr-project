@@ -10,11 +10,16 @@ public interface IMMRCalculationApiClient
 
 public class MMRCalculationApiClient(HttpClient httpClient) : IMMRCalculationApiClient
 {
+    // A submit holds row locks across this call (for a table match, the lock its goals and board wait on),
+    // so it gives up well inside their 30 s command timeout instead of HttpClient's default 100 s.
+    private static readonly TimeSpan CalculateTimeout = TimeSpan.FromSeconds(15);
+
     public async Task<MMRCalculationResponse> CalculateMMRAsync(MMRCalculationRequest request)
     {
-        var response = await httpClient.PostAsJsonAsync("api/v1/mmr-calculation", request);
+        using var timeout = new CancellationTokenSource(CalculateTimeout);
+        var response = await httpClient.PostAsJsonAsync("api/v1/mmr-calculation", request, timeout.Token);
         response.EnsureSuccessStatusCode();
-        var result = await response.Content.ReadFromJsonAsync<MMRCalculationResponse>();
+        var result = await response.Content.ReadFromJsonAsync<MMRCalculationResponse>(timeout.Token);
         if (result == null)
         {
             // TODO: Better exception

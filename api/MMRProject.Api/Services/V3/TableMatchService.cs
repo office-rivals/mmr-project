@@ -25,8 +25,8 @@ public interface ITableMatchService
     /// <summary><c>Hardware:DeviceUndoWindowSeconds</c>: served as <c>undo_window_s</c> and enforced on undo events.</summary>
     int UndoWindowSeconds { get; }
 
-    /// <returns>Null when the device is not an assigned scoreboard.</returns>
-    Task<ScoreboardStateResponse?> GetScoreboardStateAsync(Device device);
+    /// <param name="tableId">The scoreboard's table.</param>
+    Task<ScoreboardStateResponse> GetScoreboardStateAsync(Device device, Guid tableId);
 
     /// <returns>True when the table's state version differs from <paramref name="since"/> within <paramref name="wait"/>.</returns>
     Task<bool> WaitForChangeAsync(Guid tableId, long since, TimeSpan wait, CancellationToken cancellationToken);
@@ -58,6 +58,13 @@ public interface ITableMatchService
 
     /// <summary>Rates the finished linked matches whose auto-submit time has come. Safe to run on every replica.</summary>
     Task<int> SubmitDueMatchesAsync();
+
+    /// <summary>
+    /// Runs <paramref name="action"/> with the table row locked, bumping its state version when it changed
+    /// something. Every change to a table or its matches goes through here, so goals, actions, claims and
+    /// admin edits on one table are serialised and a version never repeats.
+    /// </summary>
+    Task<T> MutateTableAsync<T>(Guid tableId, Func<FoosballTable, Task<(T Result, bool Changed)>> action);
 }
 
 /// <summary>A table match by its rated match (in a league), or by its own id.</summary>
@@ -122,6 +129,8 @@ public class TableMatchService(
 
     private static readonly TimeSpan JustEndedLive = TimeSpan.FromMinutes(2);
 
+    private const string RatingSavepoint = "table_match_rating";
+
     private TimeSpan LiveMatchTimeout =>
         TimeSpan.FromMinutes(configuration.GetValue("Hardware:LiveMatchTimeoutMinutes", 30));
 
@@ -143,10 +152,15 @@ public class TableMatchService(
             EventId = request.EventId,
             DeviceId = device.Id,
             Seq = request.Seq,
-            OccurredAt = request.OccurredAt,
+            // Any offset is the same instant; the column only takes UTC.
+            OccurredAt = request.OccurredAt?.ToUniversalTime(),
             ReceivedAt = now,
             BatteryMv = request.BatteryMv,
         };
+
+        // The event names the table and goal it was counted at (the device echoes its config): one queued
+        // before the device was moved belongs there, not where the device is now.
+        var eventEnd = request.Goal switch { "A" => TableEnd.A, "B" => TableEnd.B, _ => (TableEnd?)null };
 
         try
         {
@@ -156,8 +170,14 @@ public class TableMatchService(
             }
             else if (request.TableId is not null && request.TableId != tableId.ToString())
             {
-                // Queued before the device moved to this table.
-                goal.ScoringEnd = Opposite(goalEnd);
+                // Queued before the device moved to this table: kept under the table it names.
+                goal.ScoringEnd = Opposite(eventEnd ?? goalEnd);
+                if (Guid.TryParse(request.TableId, out var eventTableId) && await dbContext.FoosballTables
+                        .AnyAsync(t => t.Id == eventTableId && t.OrganizationId == device.OrganizationId))
+                {
+                    goal.TableId = eventTableId;
+                }
+
                 await AddOrphanAsync(goal, OrphanReason.OtherTable);
             }
             else
@@ -165,7 +185,7 @@ public class TableMatchService(
                 score = await MutateTableAsync(tableId, async table =>
                 {
                     dbContext.TableGoals.Add(goal);
-                    var changed = await ApplyGoalAsync(table, goalEnd, goal, now);
+                    var changed = await ApplyGoalAsync(table, eventEnd ?? goalEnd, goal, now);
                     return (goal.TableMatch is { } match ? Score(table, match, goal.ScoringEnd) : null, changed);
                 });
             }
@@ -271,9 +291,14 @@ public class TableMatchService(
         {
             match = ClearlyBefore(current.StartedAt) ? await EarlierMatchAsync(table.Id, goal.OccurredAt!.Value, now) : current;
         }
+        else if (ClearlyBefore(now))
+        {
+            match = await EarlierMatchAsync(table.Id, goal.OccurredAt!.Value, now);
+        }
         else
         {
-            match = ClearlyBefore(now) ? await EarlierMatchAsync(table.Id, goal.OccurredAt!.Value, now) : StartMatch(table, now);
+            await ReleaseAbandonedAsync(current);
+            match = StartMatch(table, now);
         }
 
         if (match is null)
@@ -383,20 +408,12 @@ public class TableMatchService(
         });
     }
 
-    public async Task<ScoreboardStateResponse?> GetScoreboardStateAsync(Device device)
+    public async Task<ScoreboardStateResponse> GetScoreboardStateAsync(Device device, Guid tableId)
     {
-        if (device is not { Claimed: true, Role: DeviceRole.Scoreboard, TableId: { } tableId })
-        {
-            return null;
-        }
-
-        var table = await dbContext.FoosballTables.AsNoTracking().FirstAsync(t => t.Id == tableId);
+        // Gone: deleted while its board's poll was held.
+        var table = await dbContext.FoosballTables.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tableId)
+                    ?? throw new NotFoundException("Table not found");
         var match = await CurrentMatchAsync(tableId, track: false);
-        if (match?.Status == TableMatchStatus.Discarded)
-        {
-            match = null;
-        }
-
         var roster = await LoadRosterViewAsync(table, match);
         return new ScoreboardStateResponse
         {
@@ -516,9 +533,7 @@ public class TableMatchService(
             return (true, true);
         });
 
-        var state = await GetScoreboardStateAsync(device)
-                    ?? throw new NotFoundException("Device is not assigned to a table");
-        return (applied, state with { Scan = scan });
+        return (applied, await GetScoreboardStateAsync(device, tableId) with { Scan = scan });
     }
 
     public async Task<LiveTableResponse> StartNewGameAsync(Guid orgId, Guid tableId, bool save, long expectedVersion)
@@ -620,6 +635,12 @@ public class TableMatchService(
         }
 
         var settled = await SettleLinkedAsync(table, match, now);
+        // A rematch is rated in the table's league: once the table has moved, the old league's teams aren't its.
+        if (settled?.LeagueId != table.LeagueId)
+        {
+            settled = null;
+        }
+
         if (settled is null && await RosterLeagueAsync(table) is not null)
         {
             ClearBoard(table, now);
@@ -676,7 +697,7 @@ public class TableMatchService(
 
         if (IsCompleteResult(match.ScoreA, match.ScoreB, await WinningScoreAsync(table, match)))
         {
-            await SubmitLinkedAsync(match, await RosterMembershipIdAsync(activeMatchId), now);
+            await ConfirmLinkedAsync(match, activeMatchId, now);
         }
         else
         {
@@ -684,6 +705,61 @@ public class TableMatchService(
         }
 
         return (leagueId, teams, indexAtEndA);
+    }
+
+    /// <summary>
+    /// Rates a finished linked game for a board action that moves on from it. The board must keep working
+    /// while the MMR API is down, so a failed rating is undone by itself instead of failing the action:
+    /// the auto-submit retries it, and a result that can't be rated is left to the players (as there).
+    /// </summary>
+    private async Task ConfirmLinkedAsync(TableMatch match, Guid activeMatchId, DateTimeOffset now)
+    {
+        // Flushed first, so that whatever a failed attempt leaves changed in the context is the attempt's.
+        await dbContext.SaveChangesAsync();
+        var transaction = dbContext.Database.CurrentTransaction!;
+        await transaction.CreateSavepointAsync(RatingSavepoint);
+        try
+        {
+            await SubmitLinkedAsync(match, await RosterMembershipIdAsync(activeMatchId), now);
+        }
+        catch (Exception ex)
+        {
+            await transaction.RollbackToSavepointAsync(RatingSavepoint);
+            foreach (var entry in dbContext.ChangeTracker.Entries().Where(e => e.State != EntityState.Unchanged).ToList())
+            {
+                if (entry.State == EntityState.Added)
+                {
+                    entry.State = EntityState.Detached;
+                }
+                else
+                {
+                    await entry.ReloadAsync();
+                }
+            }
+
+            var invalid = ex is IHttpException;
+            logger.LogWarning(ex, "Confirming table match {TableMatchId} failed; {Next}", match.Id,
+                invalid ? "left to the players" : "retrying in 1 min");
+            match.AutoSubmitAt = invalid ? null : now + TimeSpan.FromMinutes(1);
+            if (invalid)
+            {
+                await DropOwnedActiveMatchAsync(match);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The table moves on from <paramref name="previous"/> without anyone settling it on the board: a goal
+    /// starts the next game, or a match is linked in the app. A finished game then gives up the table's own
+    /// active match, which nothing else would remove (its players couldn't queue again); one waiting for its
+    /// auto-submit keeps it for that.
+    /// </summary>
+    private async Task ReleaseAbandonedAsync(TableMatch? previous)
+    {
+        if (previous is { Status: TableMatchStatus.Finished, AutoSubmitAt: null })
+        {
+            await DropOwnedActiveMatchAsync(previous);
+        }
     }
 
     private async Task DropOwnedActiveMatchAsync(TableMatch match)
@@ -744,7 +820,7 @@ public class TableMatchService(
 
     /// <summary>The line-up can change: the lobby, or teams made (a 0:0 linked match).</summary>
     private static bool RosterEditable(TableMatch? match) =>
-        match is null or { Status: TableMatchStatus.Discarded } || match is { Status: TableMatchStatus.Live } && !IsStarted(match);
+        match is null || match is { Status: TableMatchStatus.Live } && !IsStarted(match);
 
     private static bool IsOver(TableMatch? match) =>
         match is { Status: TableMatchStatus.Finished or TableMatchStatus.Submitted };
@@ -1149,9 +1225,7 @@ public class TableMatchService(
         {
             Table = await HardwareMapping.MapTableAsync(dbContext, configuration, table),
             Version = table.StateVersion,
-            Match = match is null || match.Status == TableMatchStatus.Discarded
-                ? null
-                : await MapTableMatchAsync(table, match),
+            Match = match is null ? null : await MapTableMatchAsync(table, match),
             PreviousMatch = await PreviousMatchAsync(tableId),
             Roster = await LoadRosterViewAsync(table, match) is { } roster
                 ? new TableRosterResponse
@@ -1183,24 +1257,17 @@ public class TableMatchService(
     private static string? BeamHealth(string? lastStatus)
     {
         if (lastStatus is null) return null;
-        try
+        using var json = JsonDocument.Parse(lastStatus);
+        var root = json.RootElement;
+        if (root.TryGetProperty("beam", out var beam) && beam.ValueKind == JsonValueKind.Object &&
+            beam.TryGetProperty("health", out var health) && health.ValueKind == JsonValueKind.String)
         {
-            using var json = JsonDocument.Parse(lastStatus);
-            var root = json.RootElement;
-            if (root.TryGetProperty("beam", out var beam) && beam.ValueKind == JsonValueKind.Object &&
-                beam.TryGetProperty("health", out var health) && health.ValueKind == JsonValueKind.String)
-            {
-                return health.GetString();
-            }
+            return health.GetString();
+        }
 
-            return root.TryGetProperty("beam_blocked", out var blocked) && blocked.ValueKind is JsonValueKind.True or JsonValueKind.False
-                ? blocked.GetBoolean() ? "blocked" : "ok"
-                : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
+        return root.TryGetProperty("beam_blocked", out var blocked) && blocked.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? blocked.GetBoolean() ? "blocked" : "ok"
+            : null;
     }
 
     private async Task<PreviousTableMatchResponse?> PreviousMatchAsync(Guid tableId)
@@ -1351,8 +1418,25 @@ public class TableMatchService(
             throw new InvalidArgumentException("This table plays in another league");
         }
 
-        await MutateTableAsync(request.TableId, async table =>
+        // One open game per active match: a finished one that holds it gives it up below, so its table is
+        // locked too.
+        var heldAt = await dbContext.TableMatches
+            .Where(m => m.ActiveMatchId == activeMatchId && m.Status == TableMatchStatus.Finished &&
+                        m.TableId != request.TableId)
+            .Select(m => m.TableId).Distinct().ToListAsync();
+
+        await MutateTablesAsync(request.TableId, heldAt, async table =>
         {
+            // One link of this match at a time: two to different tables share no table lock, and each would
+            // find it free. After the tables, as a submit takes them (it deletes this row under theirs).
+            var locked = await dbContext.V3ActiveMatches
+                .FromSqlInterpolated($"SELECT * FROM active_matches WHERE id = {activeMatchId} FOR UPDATE")
+                .AsNoTracking().Select(am => am.Id).ToListAsync();
+            if (locked.Count == 0)
+            {
+                throw new NotFoundException("Active match not found");
+            }
+
             var linkedElsewhere = await dbContext.TableMatches.AnyAsync(m =>
                 m.ActiveMatchId == activeMatchId &&
                 m.Status == TableMatchStatus.Live &&
@@ -1360,6 +1444,19 @@ public class TableMatchService(
             if (linkedElsewhere)
             {
                 throw new ConflictException("This active match is already being played on another table");
+            }
+
+            var earlier = await dbContext.TableMatches
+                .Where(m => m.ActiveMatchId == activeMatchId && m.Status == TableMatchStatus.Finished).ToListAsync();
+            if (earlier.Any(m => m.AutoSubmitAt is not null))
+            {
+                // It is rated from that game, and gone with it: a second game couldn't keep it.
+                throw new ConflictException("This active match's game is finished and about to be submitted");
+            }
+
+            if (earlier.Any(m => m.TableId != table.Id && !heldAt.Contains(m.TableId)))
+            {
+                throw new ConflictException("This active match was just linked to another table");
             }
 
             var now = DateTimeOffset.UtcNow;
@@ -1373,7 +1470,21 @@ public class TableMatchService(
             }
             else
             {
+                // Unless it is that game's own match being linked again.
+                if (match?.ActiveMatchId != activeMatchId)
+                {
+                    await ReleaseAbandonedAsync(match);
+                }
+
                 match = StartMatch(table, now);
+            }
+
+            // The earlier game stays claimable as an unlinked one; what its table made is now this game's to drop.
+            foreach (var left in earlier)
+            {
+                match.OwnsActiveMatch |= left.OwnsActiveMatch;
+                left.OwnsActiveMatch = false;
+                left.ActiveMatchId = null;
             }
 
             match.ActiveMatchId = activeMatchId;
@@ -1430,9 +1541,7 @@ public class TableMatchService(
         {
             // The latest game; when the board has moved on to the lobby, the latest one still to claim.
             var current = await CurrentMatchAsync(table.Id, track: false);
-            target = current is { Status: TableMatchStatus.Live or TableMatchStatus.Finished or TableMatchStatus.Submitted }
-                ? current
-                : await dbContext.TableMatches.AsNoTracking()
+            target = current ?? await dbContext.TableMatches.AsNoTracking()
                     .Where(m => m.TableId == table.Id && m.Status == TableMatchStatus.Finished && m.ActiveMatchId == null &&
                                 m.EndedAt >= now - ClaimWindow)
                     .OrderByDescending(m => m.EndedAt)
@@ -1548,9 +1657,25 @@ public class TableMatchService(
                 logger.LogWarning(ex, "Auto-submit of table match {TableMatchId} failed; {Next}", candidate.Id,
                     invalid ? "left to the players" : "retrying in 1 min");
                 dbContext.ChangeTracker.Clear();
-                DateTimeOffset? retryAt = invalid ? null : now + TimeSpan.FromMinutes(1);
-                await dbContext.TableMatches.Where(m => m.Id == candidate.Id && m.AutoSubmitAt != null)
-                    .ExecuteUpdateAsync(s => s.SetProperty(m => m.AutoSubmitAt, retryAt));
+                // Under the table lock like every change: the board redraws (its countdown is over), and a
+                // schedule set since the failed attempt (an undo, then the winning goal again) is kept.
+                await MutateTableAsync(candidate.TableId, async _ =>
+                {
+                    var match = await dbContext.TableMatches.FirstOrDefaultAsync(m => m.Id == candidate.Id);
+                    if (match is not { Status: TableMatchStatus.Finished, AutoSubmitAt: { } at } || at > now)
+                    {
+                        return (0, false);
+                    }
+
+                    match.AutoSubmitAt = invalid ? null : DateTimeOffset.UtcNow + TimeSpan.FromMinutes(1);
+                    // Left to the players only while it is the game on the board; nobody confirms an earlier one.
+                    if (invalid && (await CurrentMatchAsync(candidate.TableId))?.Id != match.Id)
+                    {
+                        await DropOwnedActiveMatchAsync(match);
+                    }
+
+                    return (0, true);
+                });
             }
         }
 
@@ -1591,23 +1716,28 @@ public class TableMatchService(
 
     // ---- Helpers ----
 
+    public Task<T> MutateTableAsync<T>(Guid tableId, Func<FoosballTable, Task<(T Result, bool Changed)>> action) =>
+        MutateTablesAsync(tableId, [], action);
+
     /// <summary>
-    /// Runs <paramref name="action"/> with the table row locked. Every change to a table's matches goes
-    /// through here, so goals, actions and claims on one table are serialised.
+    /// <see cref="MutateTableAsync{T}"/> for a change that also reaches games on <paramref name="otherTableIds"/>:
+    /// all are locked, in id order so that two such changes can't deadlock, and all redraw.
     /// </summary>
-    private async Task<T> MutateTableAsync<T>(Guid tableId, Func<FoosballTable, Task<(T Result, bool Changed)>> action)
+    private async Task<T> MutateTablesAsync<T>(Guid tableId, IEnumerable<Guid> otherTableIds,
+        Func<FoosballTable, Task<(T Result, bool Changed)>> action)
     {
         await using var transaction = await dbContext.Database.BeginTransactionAsync();
-        var table = await dbContext.FoosballTables
-                        .FromSqlInterpolated($"SELECT * FROM foosball_tables WHERE id = {tableId} FOR UPDATE")
-                        .AsTracking()
-                        .FirstOrDefaultAsync()
-                    ?? throw new NotFoundException("Table not found");
+        var ids = otherTableIds.Append(tableId).ToArray();
+        var tables = await dbContext.FoosballTables
+            .FromSqlInterpolated($"SELECT * FROM foosball_tables WHERE id = ANY({ids}) ORDER BY id FOR UPDATE")
+            .AsTracking()
+            .ToListAsync();
+        var table = tables.FirstOrDefault(t => t.Id == tableId) ?? throw new NotFoundException("Table not found");
 
         var (result, changed) = await action(table);
         if (changed)
         {
-            table.StateVersion++;
+            tables.ForEach(t => t.StateVersion++);
         }
 
         await dbContext.SaveChangesAsync();
@@ -1615,12 +1745,13 @@ public class TableMatchService(
 
         if (changed)
         {
-            notifier.Notify(tableId);
+            tables.ForEach(t => notifier.Notify(t.Id));
         }
 
         return result;
     }
 
+    /// <summary>The table's newest match; null in the lobby (none yet, or the newest was discarded).</summary>
     private async Task<TableMatch?> CurrentMatchAsync(Guid tableId, bool track = true)
     {
         var query = dbContext.TableMatches
@@ -1628,7 +1759,8 @@ public class TableMatchService(
             .Where(m => m.TableId == tableId)
             .OrderByDescending(m => m.StartedAt)
             .ThenByDescending(m => m.CreatedAt);
-        return await (track ? query : query.AsNoTracking()).FirstOrDefaultAsync();
+        var match = await (track ? query : query.AsNoTracking()).FirstOrDefaultAsync();
+        return match is { Status: TableMatchStatus.Discarded } ? null : match;
     }
 
     private TableMatch StartMatch(FoosballTable table, DateTimeOffset startedAt)
