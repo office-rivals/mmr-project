@@ -112,7 +112,7 @@ the *Beam* column.
 | No telemetry for 36 h | sent metrics in the last 14 days, none in the last 36 h | critical |
 | Repeated abnormal resets | ≥ 3 reports with reset reason panic / *wdt / brownout / other in 24 h | warning |
 | Daylight on the beam two days running | `health ambient_high` began within the last 2 h and within the same 2 h of the clock yesterday | warning |
-| Beam blocked for 10 min during play | the newest state record older than 10 min is `health blocked`, with no other state, end of session or boot since (10–15 min with the 5-min log flush). It stays up for as long as the beam stays blocked | critical |
+| Beam blocked for 10 min during play | the newest state record older than 10 min is `health blocked`, with no other state and no end of session since (10–15 min with the 5-min log flush). It stays up for as long as the beam stays blocked | critical |
 | Beam sensor dead | `sensor_dead` at the last report | critical |
 | Beam margin low for over a day | `low_margin` at the last report and at the last report the day before, never `ok` in between | warning |
 
@@ -131,16 +131,17 @@ Limits:
 - "No telemetry" looks at metrics only. A device on USB never sleeps, so it
   sends no heartbeat and reports metrics only when a session ends: a bench unit
   left plugged in and idle for 36 h raises the alert although it is running.
-- "Beam blocked" clears on the device's next `health <state>`, `idle, reporting
-  before sleep` or `boot` record. A device that dies while blocked (cells
-  pulled, a crash it doesn't restart from) sends none of them, so the alert
-  stays up until the `health blocked` record is 36 h old, when "No telemetry"
-  has taken over. If play resumes while the device is still reporting
-  (`back to work`), or on USB where it never sleeps, a beam that stayed blocked
-  is not raised again until its state changes.
+- "Beam blocked" clears on the device's next `health <state>` or `idle,
+  reporting before sleep` record. A session that ends without the idle record
+  (a crash, cells pulled) leaves the alert up until the device's next session
+  logs one of them, or until the `health blocked` record is 36 h old, when "No
+  telemetry" has taken over for a device that stayed off. A `boot` record
+  can't end it: it is logged before the clock syncs and gets its upload time,
+  after that wake's own `health blocked`. If play resumes while the device is
+  still reporting (`back to work`), or on USB where it never sleeps, a beam
+  that stayed blocked is not raised again until its state changes.
 - The beam alerts match the firmware's log text (`health <state>`, `summary`,
-  `idle, reporting before sleep`) and the `boot` tag. If firmware rewords them,
-  update the rules.
+  `idle, reporting before sleep`). If firmware rewords them, update the rules.
 
 ## Production options (for later)
 
