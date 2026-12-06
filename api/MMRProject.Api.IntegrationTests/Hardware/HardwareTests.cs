@@ -1291,6 +1291,26 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
     }
 
     [Fact]
+    public async Task TableStats_TakeAWindowGivenWithAUtcOffset()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        for (var seq = 1; seq <= 10; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        AuthenticateAs("owner");
+        var from = DateTimeOffset.UtcNow.AddDays(-7).ToOffset(TimeSpan.FromHours(1));
+        var window = $"from={Uri.EscapeDataString(from.ToString("o"))}&to={Uri.EscapeDataString(from.AddDays(8).ToString("o"))}&tz=Europe/Copenhagen";
+        var stats = (await ReadJsonAsync<TableStatsResponse>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/tables/{t.TableId}/stats?{window}")))!;
+        Assert.Equal((from, 1), (stats.From, stats.Games.Value));
+        Assert.Equal(HttpStatusCode.OK,
+            (await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/tables/stats?{window}")).StatusCode);
+    }
+
+    [Fact]
     public async Task TableStats_JudgeAGameByItsOwnLeaguesWinningScore()
     {
         var t = await SetupTableAsync();
