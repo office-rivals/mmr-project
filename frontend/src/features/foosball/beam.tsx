@@ -52,13 +52,16 @@ export const ambientPanelUrl = (grafanaUrl: string, deviceId: string) =>
 
 const ua = (value: number) => `${+value.toFixed(value < 10 ? 2 : 0)} µA`;
 
-/** "lit 73 µA · ambient 0.4 µA · ball 1.2 µA · margin 6.1× · mode A". */
+/**
+ * "lit 73 µA · ambient 0.4 µA · ball 1.2 µA · margin 6.1× · mode A". A
+ * reading the counter hasn't taken this wake (null) is left out.
+ */
 export function beamReadings(beam: BeamStatus) {
   return [
-    `lit ${ua(beam.lit1_ua)}`,
-    `ambient ${ua(beam.amb_ua)}`,
+    beam.lit1_ua != null && `lit ${ua(beam.lit1_ua)}`,
+    beam.amb_ua != null && `ambient ${ua(beam.amb_ua)}`,
     beam.ball_ua != null && `ball ${ua(beam.ball_ua)}`,
-    `margin ${+beam.margin.toFixed(1)}×`,
+    beam.margin != null && `margin ${+beam.margin.toFixed(1)}×`,
     `mode ${BEAM_MODES[beam.mode]?.split(' ')[0] ?? beam.mode}`,
   ]
     .filter(Boolean)
@@ -78,6 +81,7 @@ export function BeamHealthBadge({
   const health = BEAM_HEALTH[beam.health] ?? { text: `Beam: ${beam.health}` };
   const checkedAt =
     statusAt &&
+    beam.checked_s != null &&
     new Date(Date.parse(statusAt) - beam.checked_s * 1000).toISOString();
   return (
     <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-1">

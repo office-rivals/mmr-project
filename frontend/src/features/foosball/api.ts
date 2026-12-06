@@ -176,16 +176,17 @@ export interface BeamStatus {
   health: BeamHealth;
   /** The active mode; `auto` itself is config only. */
   mode: BeamMode;
-  amb_ua: number;
-  lit1_ua: number;
+  /** Readings in µA; null: no check yet this wake, or no ADC fitted. */
+  amb_ua: number | null;
+  lit1_ua: number | null;
   /** Lit margin, ×. */
-  margin: number;
+  margin: number | null;
   /** Max since the last report. */
   ball_ua?: number | null;
   baseline_amb_ua?: number | null;
   baseline_lit1_ua?: number | null;
   /** Seconds between the check and the status. */
-  checked_s: number;
+  checked_s: number | null;
 }
 
 export interface AssignDeviceRequest {

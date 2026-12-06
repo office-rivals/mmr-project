@@ -29,6 +29,24 @@ it('lists the readings in µA with the mode', () => {
   );
 });
 
+it('leaves out readings not taken this wake, without crashing', () => {
+  // Unit 1 with its beam blocked at boot: no check yet, so no readings.
+  const blocked = beam({
+    health: 'blocked',
+    amb_ua: null,
+    lit1_ua: null,
+    margin: null,
+    ball_ua: null,
+    checked_s: null,
+  });
+  expect(beamReadings(blocked)).toBe('mode A');
+  const html = renderToStaticMarkup(
+    <BeamHealthBadge beam={blocked} statusAt="2026-10-16T10:00:40Z" />
+  );
+  expect(html).toContain('Beam blocked');
+  expect(html).not.toContain('checked');
+});
+
 it('shows the state, what to do, and when it was checked', () => {
   const html = renderToStaticMarkup(
     <BeamHealthBadge
