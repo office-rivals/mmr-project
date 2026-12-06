@@ -44,13 +44,13 @@ The OTLP/HTTP endpoint is `http://<host>:4318`. Devices append `/v1/logs` and
 `/v1/metrics` themselves.
 
 - **Digital twin / mock (same machine):** use `--otlp http://127.0.0.1:4318`.
-  This works by default. Example with three days of history and every alert
-  scenario:
+  This works by default. Example with three days of history, one silent device
+  and one low battery:
 
   ```bash
   cd twin && make   # in an mmr-hardware checkout
   ./build/twin --base <rest-base-url> --otlp http://127.0.0.1:4318 \
-    --start -3d play --tables 5 --hours 72 --silent 1@24 --low-batt 1 --crash 1 --wrong-board 1
+    --start -3d play --tables 5 --hours 72 --silent 1@24 --low-batt 1
   ```
 
 - **Real devices on the LAN:** by default the AppHost binds port 4318 to
@@ -108,7 +108,6 @@ the *Beam* column.
 | --- | --- | --- |
 | Battery low | the newest report in 36 h has `foosball.battery.low` set: the device's own warn level (low-battery thresholds, mmr-hardware `team/INTERFACES.md` §3) | warning |
 | No telemetry for 36 h | sent metrics in the last 14 days, none in the last 36 h | critical |
-| Wrong firmware image for the board | a `wrong board` boot log in the last 25 h (the device reports, then sleeps 24 h) | critical |
 | Repeated abnormal resets | ≥ 3 boots with reset reason panic / *wdt / brownout / other in 24 h | warning |
 | Daylight on the beam two days running | `health ambient_high` began within the last 2 h and within the same 2 h of the clock yesterday | warning |
 | Beam blocked for 10 min during play | the state was `blocked` 10 min ago, with no other state and no end of session since (10–15 min with the 5-min log flush) | critical |

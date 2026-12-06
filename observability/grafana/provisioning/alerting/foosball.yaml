@@ -83,28 +83,6 @@ groups:
           dashboard: /d/foosball-device?var-device={{ $labels.device_id }}
         notification_settings: { receiver: foosball-placeholder }
 
-      - uid: foosball-wrong-board
-        title: Wrong firmware image for the board
-        condition: C
-        data:
-          - refId: A
-            relativeTimeRange: { from: 90000, to: 0 }
-            datasourceUid: loki
-            model:
-              refId: A
-              queryType: instant
-              # The device reports once, then sleeps 24 h and repeats: look back 25 h.
-              expr: sum by (device_id) (count_over_time({service_name=~"foosball-.+"} |= "wrong board" | foosball_tag="boot" [25h]))
-          - *above_zero
-        noDataState: OK
-        execErrState: Error
-        for: 0s
-        labels: { severity: critical }
-        annotations:
-          summary: "{{ $labels.device_id }} runs the wrong firmware image for its board (D7 strap): it does nothing until reflashed."
-          dashboard: /d/foosball-device?var-device={{ $labels.device_id }}
-        notification_settings: { receiver: foosball-placeholder }
-
       - uid: foosball-repeated-resets
         title: Repeated abnormal resets
         condition: C
