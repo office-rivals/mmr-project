@@ -27,7 +27,7 @@ export function Stats({
   table: TableResponse;
   admin: boolean;
 }) {
-  const { formatDate } = useLocaleFormatters();
+  const { formatCalendarDate } = useLocaleFormatters();
   const duration = s.matchDurationS;
   return (
     <>
@@ -78,7 +78,7 @@ export function Stats({
             {[...s.weeks].reverse().map((w) => (
               <TableRow key={w.weekStart}>
                 <TableCell>
-                  {formatDate(w.weekStart, '—', {
+                  {formatCalendarDate(w.weekStart, '—', {
                     day: 'numeric',
                     month: 'short',
                   })}
@@ -141,9 +141,9 @@ function Tile({
 }
 
 function GamesPerDay({ days }: { days: TableStatsResponse['gamesPerDay'] }) {
-  const { formatDate } = useLocaleFormatters();
+  const { formatCalendarDate } = useLocaleFormatters();
   const day = (date?: string) =>
-    formatDate(date, '', { day: 'numeric', month: 'short' });
+    formatCalendarDate(date, '', { day: 'numeric', month: 'short' });
   const max = Math.max(1, ...days.map((d) => d.games));
   const total = days.reduce((sum, d) => sum + d.games, 0);
   return (
