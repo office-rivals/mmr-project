@@ -499,6 +499,36 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         Assert.Equal((OrphanReason.NoMatch, t.TableId, TableEnd.B), (queued.Reason, queued.TableId, queued.End));
     }
 
+    [Fact]
+    public async Task GoalsQueuedBeforeTheirCounterMoved_KeepTheGoalAndTableTheyWereCountedAt()
+    {
+        var t = await SetupTableAsync();
+        var counter = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        Task<HttpResponseMessage> MoveAsync(Guid tableId, TableEnd end) => Client.PutAsJsonAsync(
+            $"{t.Admin}/devices/{counter.Id}", new AssignDeviceRequest { Role = DeviceRole.Goal, TableId = tableId, End = end });
+
+        // At goal A: scores for team B. Moved to goal B, a goal still queued from goal A does too.
+        await PostGoal(counter, t, 1, goal: "A");
+        AuthenticateAs("owner");
+        await MoveAsync(t.TableId, TableEnd.B);
+        var queued = await ReadDeviceJson<EventScoreResponse>(await PostGoal(counter, t, 2, goal: "A"));
+        Assert.Equal((0, 2, TableEnd.B), (queued.ScoreA, queued.ScoreB, queued.ScoresFor));
+        var current = await ReadDeviceJson<EventScoreResponse>(await PostGoal(counter, t, 3, goal: "B"));
+        Assert.Equal((1, 2), (current.ScoreA, current.ScoreB));
+
+        // Moved to another table: a goal queued from this one is an orphan of this table, with its own end.
+        var table2 = (await ReadJsonAsync<TableResponse>(await Client.PostAsJsonAsync($"{t.Admin}/tables",
+            new UpsertTableRequest { Name = "Table 2", LeagueId = t.League.Id })))!;
+        await MoveAsync(table2.Id, TableEnd.A);
+        var orphan = await PostGoal(counter, t, 4, goal: "B");
+        Assert.Equal((HttpStatusCode.Created, ""), (orphan.StatusCode, await orphan.Content.ReadAsStringAsync()));
+        var listed = Assert.Single((await ReadJsonAsync<List<OrphanGoalResponse>>(
+            await Client.GetAsync($"{t.Admin}/orphan-goals?tableId={t.TableId}")))!);
+        Assert.Equal((OrphanReason.OtherTable, TableEnd.A), (listed.Reason, listed.End));
+        Assert.Empty((await ReadJsonAsync<List<OrphanGoalResponse>>(
+            await Client.GetAsync($"{t.Admin}/orphan-goals?tableId={table2.Id}")))!);
+    }
+
     [Theory]
     [InlineData(5)]
     [InlineData(-5)]
@@ -2373,7 +2403,7 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         Client.SendAsync(DeviceRequest(device, null, HttpMethod.Get, $"devices/{device.Id}/config", token: token));
 
     private Task<HttpResponseMessage> PostGoal(TestDevice device, TestTable t, int seq, string? tableId = "",
-        DateTimeOffset? occurredAt = null, bool nullOccurredAt = false, HttpClient? client = null) =>
+        DateTimeOffset? occurredAt = null, bool nullOccurredAt = false, HttpClient? client = null, string? goal = null) =>
         (client ?? Client).SendAsync(DeviceRequest(device, t, HttpMethod.Post, "goal-events", new
         {
             event_id = $"{device.Id}-0000beef-{seq}",
@@ -2382,7 +2412,7 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
             occurred_at = nullOccurredAt ? (DateTimeOffset?)null : occurredAt ?? DateTimeOffset.UtcNow,
             uptime_ms = 1000 * seq,
             table_id = tableId == "" ? t.TableId.ToString() : tableId,
-            goal = (string?)null,
+            goal,
             battery_mv = 3900,
             firmware_version = "0.1.0",
         }));

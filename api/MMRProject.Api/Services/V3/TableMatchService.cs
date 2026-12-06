@@ -158,6 +158,10 @@ public class TableMatchService(
             BatteryMv = request.BatteryMv,
         };
 
+        // The event names the table and goal it was counted at (the device echoes its config): one queued
+        // before the device was moved belongs there, not where the device is now.
+        var eventEnd = request.Goal switch { "A" => TableEnd.A, "B" => TableEnd.B, _ => (TableEnd?)null };
+
         try
         {
             if (device is not { Claimed: true, Role: DeviceRole.Goal, TableId: { } tableId, End: { } goalEnd })
@@ -166,8 +170,14 @@ public class TableMatchService(
             }
             else if (request.TableId is not null && request.TableId != tableId.ToString())
             {
-                // Queued before the device moved to this table.
-                goal.ScoringEnd = Opposite(goalEnd);
+                // Queued before the device moved to this table: kept under the table it names.
+                goal.ScoringEnd = Opposite(eventEnd ?? goalEnd);
+                if (Guid.TryParse(request.TableId, out var eventTableId) && await dbContext.FoosballTables
+                        .AnyAsync(t => t.Id == eventTableId && t.OrganizationId == device.OrganizationId))
+                {
+                    goal.TableId = eventTableId;
+                }
+
                 await AddOrphanAsync(goal, OrphanReason.OtherTable);
             }
             else
@@ -175,7 +185,7 @@ public class TableMatchService(
                 score = await MutateTableAsync(tableId, async table =>
                 {
                     dbContext.TableGoals.Add(goal);
-                    var changed = await ApplyGoalAsync(table, goalEnd, goal, now);
+                    var changed = await ApplyGoalAsync(table, eventEnd ?? goalEnd, goal, now);
                     return (goal.TableMatch is { } match ? Score(table, match, goal.ScoringEnd) : null, changed);
                 });
             }

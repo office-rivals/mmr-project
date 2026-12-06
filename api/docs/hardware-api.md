@@ -83,9 +83,13 @@ The API serves the table hardware (goal counters and scoreboards) and the app sc
      the live match's start, or older than now when no match is live. A queued goal goes to the
      claimable finished match whose span (±60 s) contains it, and that match's score changes.
   3. A goal that fits nowhere is kept as an **orphan**. That covers a queued goal that matches no
-     game, a goal from an unassigned device, and a goal tagged with another table. Each orphan is
+     game, a goal from an unassigned device, and a goal tagged with another table (queued before its
+     counter was moved; listed under the table it names). Each orphan is
      logged as a warning (`Orphan goal ...`, exported as an OTel log record) and listed under
      `GET /admin/orphan-goals`.
+  4. A goal counts at the goal its event names (`goal`, `A`/`B` as configured when it was counted),
+     so one queued before its counter was moved to the table's other end still scores for the right
+     team. Without one, the counter's current end is used.
 - **Scoreboard orientation**: a reader faces the board, so they look towards its end. Players keep
   their own goal on their left hand (the goalie rod), so the team that **defends the board's end is
   on its left half**. `scoreboardLeftEnd` (= the scoreboard's end) gives that end, so the app can
