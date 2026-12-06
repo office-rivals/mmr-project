@@ -129,6 +129,8 @@ public class TableMatchService(
 
     private static readonly TimeSpan JustEndedLive = TimeSpan.FromMinutes(2);
 
+    private const string RatingSavepoint = "table_match_rating";
+
     private TimeSpan LiveMatchTimeout =>
         TimeSpan.FromMinutes(configuration.GetValue("Hardware:LiveMatchTimeoutMinutes", 30));
 
@@ -688,7 +690,7 @@ public class TableMatchService(
 
         if (IsCompleteResult(match.ScoreA, match.ScoreB, await WinningScoreAsync(table, match)))
         {
-            await SubmitLinkedAsync(match, await RosterMembershipIdAsync(activeMatchId), now);
+            await ConfirmLinkedAsync(match, activeMatchId, now);
         }
         else
         {
@@ -696,6 +698,47 @@ public class TableMatchService(
         }
 
         return (leagueId, teams, indexAtEndA);
+    }
+
+    /// <summary>
+    /// Rates a finished linked game for a board action that moves on from it. The board must keep working
+    /// while the MMR API is down, so a failed rating is undone by itself instead of failing the action:
+    /// the auto-submit retries it, and a result that can't be rated is left to the players (as there).
+    /// </summary>
+    private async Task ConfirmLinkedAsync(TableMatch match, Guid activeMatchId, DateTimeOffset now)
+    {
+        // Flushed first, so that whatever a failed attempt leaves changed in the context is the attempt's.
+        await dbContext.SaveChangesAsync();
+        var transaction = dbContext.Database.CurrentTransaction!;
+        await transaction.CreateSavepointAsync(RatingSavepoint);
+        try
+        {
+            await SubmitLinkedAsync(match, await RosterMembershipIdAsync(activeMatchId), now);
+        }
+        catch (Exception ex)
+        {
+            await transaction.RollbackToSavepointAsync(RatingSavepoint);
+            foreach (var entry in dbContext.ChangeTracker.Entries().Where(e => e.State != EntityState.Unchanged).ToList())
+            {
+                if (entry.State == EntityState.Added)
+                {
+                    entry.State = EntityState.Detached;
+                }
+                else
+                {
+                    await entry.ReloadAsync();
+                }
+            }
+
+            var invalid = ex is IHttpException;
+            logger.LogWarning(ex, "Confirming table match {TableMatchId} failed; {Next}", match.Id,
+                invalid ? "left to the players" : "retrying in 1 min");
+            match.AutoSubmitAt = invalid ? null : now + TimeSpan.FromMinutes(1);
+            if (invalid)
+            {
+                await DropOwnedActiveMatchAsync(match);
+            }
+        }
     }
 
     /// <summary>

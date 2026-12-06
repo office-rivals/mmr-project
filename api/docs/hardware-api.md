@@ -66,7 +66,8 @@ The API serves the table hardware (goal counters and scoreboards) and the app sc
     left to the players instead). Otherwise players confirm a linked match in the app (claim), or by
     pressing "New game" (or tapping a card) on the scoreboard once it is finished with a valid result.
     A table-made match with an invalid result is unlinked at that point instead, and stays claimable
-    as an unclaimed match.
+    as an unclaimed match. If the rating itself fails then (the MMR API is down), the board still
+    moves on and the game is rated by the minute retry.
   - Submitting the linked active match **in the app** rates the table game too: it is `Submitted` with
     that match, not claimable again. Cancelling it there unlinks the game, which stays claimable.
   - A finished table-made game that is **left behind** unconfirmed (a goal starts the next game, a

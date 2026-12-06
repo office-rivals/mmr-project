@@ -1907,6 +1907,56 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         Assert.Equal(("finished", true, null), (left.Match!.Status, left.NeedsClaim, left.Match.SubmitInS));
     }
 
+    [Theory]
+    [InlineData("new_game")]
+    [InlineData("scan")]
+    public async Task AutoSubmit_TheBoardMovesOn_WhileTheMmrApiIsDown_AndTheGameIsRatedLater(string action)
+    {
+        var (t, board, goalA, cards) = await SetupLobbyAsync();
+        var teams = await FillLobbyAsync(board, t, cards[..4]);
+        await GenerateAsync(board, t);
+        for (var seq = 1; seq <= 10; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        var matches = $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/matches";
+        var finished = await GetBoard(board, t);
+        Factory.StubMmrCalculationApiClient.ThrowOnCalculate = true;
+        try
+        {
+            // The press (or a card for the next game) confirms the result, but can't rate it now.
+            var moved = await PostAction(board, t, action == "scan"
+                ? new { type = action, expected_version = 0L, uid = cards[4], save = (bool?)null }
+                : new { type = action, expected_version = finished.Version, uid = (string?)null, save = (bool?)true });
+            Assert.Equal(HttpStatusCode.OK, moved.StatusCode);
+            var next = await ReadDeviceJson<ScoreboardStateResponse>(moved);
+            Assert.False(next.NeedsClaim);
+            if (action == "scan")
+            {
+                Assert.Equal((null, 1), (next.Match, next.Roster!.Players.Count));
+            }
+            else
+            {
+                Assert.Equal(("live", 0, 4), (next.Match!.Status, next.Match.Left.Score + next.Match.Right.Score,
+                    next.Match.Left.Players.Count + next.Match.Right.Players.Count));
+            }
+
+            Assert.Empty((await ReadJsonAsync<List<MatchResponse>>(await Client.GetAsync(matches)))!);
+        }
+        finally
+        {
+            Factory.StubMmrCalculationApiClient.ThrowOnCalculate = false;
+        }
+
+        // The auto-submit rates it once the MMR API is back.
+        await DueNowAsync();
+        Assert.Equal(1, await SubmitDueAsync());
+        var rated = Assert.Single((await ReadJsonAsync<List<MatchResponse>>(await Client.GetAsync(matches)))!);
+        Assert.Equal(teams.Select(p => p.Id).Order(),
+            rated.Teams.SelectMany(team => team.Players).Select(p => p.LeaguePlayerId.ToString()).Order());
+    }
+
     [Fact]
     public async Task AutoSubmit_IsOffAtZero_AndRunsByItselfWhenOn()
     {
