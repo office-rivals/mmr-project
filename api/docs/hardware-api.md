@@ -248,6 +248,10 @@ X-Enrolment-Token: <org enrolment token>
 Unclaimed/unassigned: `config` → 404, `scoreboard` → 404, undo events → 201 (no effect), goal events → 201 (stored, no match
 effect), status → 204.
 
+A body the contract doesn't allow → 400, which a device drops instead of retrying: malformed JSON, a
+null for a required string, an enum sent as a number, an `event_id` or `firmware_version` too long to
+store. An `occurred_at` with a UTC offset is taken as that instant.
+
 ## App API
 
 Base: `/api/v3/organizations/{orgId}`. Policies: **Member** = active org member, **League** = league

@@ -172,7 +172,10 @@ public static class TableOccupancy
         try
         {
             using var json = JsonDocument.Parse(lastStatus);
-            return json.RootElement.TryGetProperty("reason", out var reason) ? reason.GetString() : null;
+            // Not a string: a status stored before numeric enums were refused.
+            return json.RootElement.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String
+                ? reason.GetString()
+                : null;
         }
         catch (JsonException)
         {

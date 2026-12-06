@@ -329,6 +329,58 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         Assert.Equal("closed", await Refusal(await UndoEvent(goalA, 8, 7)));
     }
 
+    [Fact]
+    public async Task DeviceInput_ThatCantBeTaken_Is400ToDrop_NotA500ToRetry()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        Task<HttpResponseMessage> Post(string path, string json)
+        {
+            var request = DeviceRequest(goalA, t, HttpMethod.Post, path);
+            request.Content = new StringContent(json, Encoding.UTF8, "application/json");
+            return Client.SendAsync(request);
+        }
+
+        string Goal(string eventId, string occurredAt = "null") =>
+            $$"""{"event_id":{{eventId}},"device_id":"{{goalA.Id}}","seq":1,"occurred_at":{{occurredAt}},"uptime_ms":1000,"table_id":null,"goal":null,"battery_mv":3900,"firmware_version":"0.1.0"}""";
+        string Status(string reason, string firmware = "0.1.0") =>
+            $$"""{"device_id":"{{goalA.Id}}","role":"goal","reason":{{reason}},"battery_mv":3900,"firmware_version":"{{firmware}}","low_batt":false}""";
+
+        var status = $"devices/{goalA.Id}/status";
+        string[][] bad =
+        [
+            ["goal-events", "{not json"],
+            ["goal-events", Goal("null")],
+            ["goal-events", Goal($"\"{goalA.Id}-0000beef-{new string('1', 40)}\"")],
+            ["undo-events", $$"""{"event_id":"{{goalA.Id}}-0000beef-2","device_id":"{{goalA.Id}}","seq":2,"undoes_event_id":null}"""],
+            [status, "{not json"],
+            [status, ""],
+            [status, Status("\"heartbeat\"", new string('x', 80))],
+            [status, Status("0")],
+        ];
+        foreach (var body in bad)
+        {
+            Assert.Equal((body[1], HttpStatusCode.BadRequest), (body[1], (await Post(body[0], body[1])).StatusCode));
+        }
+
+        // A status stored before numbers were refused doesn't break reading the table.
+        using (var scope = Factory.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ApiDbContext>().Devices.Where(d => d.HardwareId == goalA.Id)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.LastStatus, """{"reason":0}"""));
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/tables")).StatusCode);
+
+        // An offset is not UTC, but it is the same instant: the goal counts (and its retry is a duplicate).
+        var offset = Goal($"\"{goalA.Id}-0000beef-1\"",
+            $"\"{DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(2)):o}\"");
+        var counted = await Post("goal-events", offset);
+        Assert.Equal(HttpStatusCode.Created, counted.StatusCode);
+        Assert.Equal(1, (await ReadDeviceJson<EventScoreResponse>(counted)).ScoreB);
+        Assert.Equal(HttpStatusCode.Conflict, (await Post("goal-events", offset)).StatusCode);
+    }
+
     [Theory]
     [InlineData(TableEnd.A)]
     [InlineData(TableEnd.B)]

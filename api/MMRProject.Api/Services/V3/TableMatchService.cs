@@ -152,7 +152,8 @@ public class TableMatchService(
             EventId = request.EventId,
             DeviceId = device.Id,
             Seq = request.Seq,
-            OccurredAt = request.OccurredAt,
+            // Any offset is the same instant; the column only takes UTC.
+            OccurredAt = request.OccurredAt?.ToUniversalTime(),
             ReceivedAt = now,
             BatteryMv = request.BatteryMv,
         };
