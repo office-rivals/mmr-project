@@ -74,3 +74,15 @@ export function tableGamesMatching(
         Date.parse(a.match.endedAt ?? a.match.startedAt)
     );
 }
+
+/**
+ * A typed result as a claim: each typed team at the end it played at. The
+ * table's score per end decides who won, so swapping them rates the losers.
+ */
+export const claimTeams = <P>(
+  [team1, team2]: P[][],
+  team1End: TableEnd
+): { end: TableEnd; players: P[] }[] => [
+  { end: 'A', players: team1End === 'A' ? team1 : team2 },
+  { end: 'B', players: team1End === 'A' ? team2 : team1 },
+];

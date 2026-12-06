@@ -15,6 +15,7 @@ import {
   UnclaimedMatchesBanner,
 } from '@/features/foosball/unclaimed-banner';
 import {
+  claimTeams,
   tableGamesMatching,
   unclaimedQuery,
 } from '@/features/foosball/unclaimed';
@@ -347,18 +348,12 @@ function LeagueSubmitRoute({
     }) => {
       const teams = resolveTeams(input);
       if ('error' in teams) return teams;
-      const [atA, atB] = game.team1End === 'A' ? teams : [teams[1], teams[0]];
       return claimFn({
         data: {
           orgId: league.orgId,
           leagueId: league.leagueId,
           matchId: game.match.id,
-          request: {
-            teams: [
-              { end: 'A', players: atA },
-              { end: 'B', players: atB },
-            ],
-          },
+          request: { teams: claimTeams(teams, game.team1End) },
         },
       });
     },

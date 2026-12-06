@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { TYPED_RESULT_WINDOW_MS, tableGamesMatching } from './unclaimed';
+import {
+  TYPED_RESULT_WINDOW_MS,
+  claimTeams,
+  tableGamesMatching,
+} from './unclaimed';
 import type { TableMatchResponse, TableResponse } from './api';
 import type { TableWithUnclaimed } from './unclaimed';
 
@@ -59,5 +63,23 @@ describe('tableGamesMatching', () => {
 
   it('never matches a tie: it cannot say who played where', () => {
     expect(ids(tables(['t1', [game('m1', 5, 5, 60_000)]]), 5, 5)).toEqual([]);
+  });
+});
+
+describe('claimTeams', () => {
+  const typed = [
+    ['alice', 'bob'],
+    ['carol', 'dave'],
+  ];
+
+  it('seats each typed team at the end it played at', () => {
+    expect(claimTeams(typed, 'A')).toEqual([
+      { end: 'A', players: ['alice', 'bob'] },
+      { end: 'B', players: ['carol', 'dave'] },
+    ]);
+    expect(claimTeams(typed, 'B')).toEqual([
+      { end: 'A', players: ['carol', 'dave'] },
+      { end: 'B', players: ['alice', 'bob'] },
+    ]);
   });
 });
