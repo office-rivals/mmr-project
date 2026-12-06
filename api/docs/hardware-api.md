@@ -67,6 +67,8 @@ The API serves the table hardware (goal counters and scoreboards) and the app sc
     pressing "New game" (or tapping a card) on the scoreboard once it is finished with a valid result.
     A table-made match with an invalid result is unlinked at that point instead, and stays claimable
     as an unclaimed match.
+  - Submitting the linked active match **in the app** rates the table game too: it is `Submitted` with
+    that match, not claimable again. Cancelling it there unlinks the game, which stays claimable.
   - **Rated on the board**: a finished match with `needs_claim == false` is in MMR. Don't use
     `claim_url == null` for that: it is also null when no public frontend URL is configured.
 - **Goal attribution — an accepted goal is never dropped** (deduplicated on `event_id`):

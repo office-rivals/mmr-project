@@ -700,6 +700,128 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
             .Select(p => p.LeaguePlayerId.ToString()).Order());
     }
 
+    [Fact]
+    public async Task LinkedMatch_SubmittedInTheApp_IsRatedOnce()
+    {
+        var (t, board, activeMatch) = await FinishLinkedMatchAsync();
+        var pending = await GetBoard(board, t);
+        Assert.Equal((true, true), (pending.NeedsClaim, pending.Match!.SubmitInS is not null));
+
+        // The app's own active-match screen, before the board's auto-submit.
+        AuthenticateAs("p1");
+        var submit = await Client.PostAsJsonAsync(
+            $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/active-matches/{activeMatch.Id}/submit",
+            new SubmitActiveMatchResultRequest
+            {
+                Teams =
+                [
+                    new ActiveMatchTeamScoreRequest { TeamIndex = 0, Score = 0 },
+                    new ActiveMatchTeamScoreRequest { TeamIndex = 1, Score = 10 },
+                ],
+            });
+        var rated = (await ReadJsonAsync<MatchResponse>(submit))!;
+
+        // The table game is that rated match: nothing left to claim or to auto-submit.
+        var state = await GetBoard(board, t);
+        Assert.True(state.Version > pending.Version);
+        Assert.Equal(("finished", false, null, null), (state.Match!.Status, state.NeedsClaim, state.ClaimUrl, state.Match.SubmitInS));
+        var live = (await ReadJsonAsync<LiveTableResponse>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/tables/{t.TableId}/live")))!;
+        Assert.Equal((TableMatchStatus.Submitted, rated.Id), (live.Match!.Status, live.Match.MatchId));
+        Assert.Empty((await ReadJsonAsync<List<TableMatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/table-matches")))!);
+        await DueNowAsync();
+        Assert.Equal(0, await SubmitDueAsync());
+
+        var players = activeMatch.Teams.OrderBy(team => team.Index)
+            .Select(team => team.Players.Select(p => new SubmitMatchPlayerRequest { LeaguePlayerId = p.LeaguePlayerId }).ToList()).ToList();
+        AuthenticateAs("p1");
+        var claim = await Client.PostAsJsonAsync(
+            $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/table-matches/{live.Match.Id}/claim",
+            new ClaimTableMatchRequest
+            {
+                Teams =
+                [
+                    new ClaimTableMatchTeamRequest { End = TableEnd.A, Players = players[0] },
+                    new ClaimTableMatchTeamRequest { End = TableEnd.B, Players = players[1] },
+                ],
+            });
+        Assert.Equal(HttpStatusCode.Conflict, claim.StatusCode);
+        Assert.Single((await ReadJsonAsync<List<MatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/matches")))!);
+    }
+
+    [Fact]
+    public async Task LinkedMatch_CancelledInTheApp_StopsTheAutoSubmit_AndStaysClaimable()
+    {
+        var (t, board, activeMatch) = await FinishLinkedMatchAsync();
+        var pending = await GetBoard(board, t);
+
+        AuthenticateAs("p1");
+        Assert.Equal(HttpStatusCode.NoContent, (await Client.DeleteAsync(
+            $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/active-matches/{activeMatch.Id}")).StatusCode);
+
+        var state = await GetBoard(board, t);
+        Assert.True(state.Version > pending.Version);
+        Assert.Equal(("finished", true, null), (state.Match!.Status, state.NeedsClaim, state.Match.SubmitInS));
+        Assert.Empty(state.Match.Left.Players);
+        Assert.Single((await ReadJsonAsync<List<TableMatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/table-matches")))!);
+    }
+
+    [Fact]
+    public async Task LinkedMatch_LinkedAgainAfterAnAbandonedGame_RatesOnlyTheNewOne()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        var activeMatch = await CreateActiveMatchAsync(t);
+        var linkTable = $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/active-matches/{activeMatch.Id}/link-table";
+        AuthenticateAs("p1");
+        await Client.PostAsJsonAsync(linkTable, new LinkTableRequest { TableId = t.TableId, TeamIndexAtEndA = 0 });
+        await PostGoal(goalA, t, 1);
+        await AgeLiveMatchesAsync(TimeSpan.FromHours(1));
+        using (var scope = Factory.Services.CreateScope())
+        {
+            Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<ITableMatchService>().CloseStaleMatchesAsync());
+        }
+
+        // Back at the table: the same active match, a new game.
+        var live = (await ReadJsonAsync<LiveTableResponse>(
+            await Client.PostAsJsonAsync(linkTable, new LinkTableRequest { TableId = t.TableId, TeamIndexAtEndA = 0 })))!;
+        for (var seq = 2; seq <= 11; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        await DueNowAsync();
+        Assert.Equal(1, await SubmitDueAsync());
+        AuthenticateAs("owner");
+        var abandoned = Assert.Single((await ReadJsonAsync<List<TableMatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/table-matches")))!);
+        Assert.NotEqual(live.Match!.Id, abandoned.Id);
+        Assert.Equal((1, null), (abandoned.ScoreB, abandoned.MatchId));
+    }
+
+    /// <summary>A matchmade active match (p1–p4) linked to the table and won 10 : 0 by end B: finished, waiting for its auto-submit.</summary>
+    private async Task<(TestTable Table, TestDevice Board, ActiveMatchResponse ActiveMatch)> FinishLinkedMatchAsync()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        var board = await ClaimAsync(t, DeviceRole.Scoreboard, TableEnd.A);
+        var activeMatch = await CreateActiveMatchAsync(t);
+        AuthenticateAs("p1");
+        var link = await Client.PostAsJsonAsync(
+            $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/active-matches/{activeMatch.Id}/link-table",
+            new LinkTableRequest { TableId = t.TableId, TeamIndexAtEndA = 0 });
+        Assert.Equal(HttpStatusCode.OK, link.StatusCode);
+        for (var seq = 1; seq <= 10; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        return (t, board, activeMatch);
+    }
+
     // ---- Long-poll, idle, short links ----
 
     [Fact]
