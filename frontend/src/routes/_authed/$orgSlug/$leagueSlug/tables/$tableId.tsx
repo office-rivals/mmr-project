@@ -312,7 +312,8 @@ function TablePage() {
     !match?.leagueId || match.leagueId === league.leagueId
       ? league.leagueWinningScore
       : null;
-  useWakeLock(match?.status === 'Live');
+  // Not for a feed that has gone quiet: the cached game stays "Live" forever.
+  useWakeLock(match?.status === 'Live' && !stale);
 
   // Pulse the scoring column; say so when a goal was undone. Only a new
   // answer (version) can change the score.
