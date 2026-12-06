@@ -490,13 +490,16 @@ public class V3MatchMakingService(
     }
 
     /// <summary>
-    /// Takes the row locks of the tables playing this active match and bumps their state version, as
+    /// Takes the row lock of the table playing this active match and bumps its state version, as
     /// <c>TableMatchService.MutateTableAsync</c> does: a submit or cancel in the app is then serialised with
-    /// the table's goals, claims and auto-submit, and its board redraws (within its 2 s re-check).
+    /// the table's goals, claims and auto-submit, and its board redraws (within its 2 s re-check). One table:
+    /// only one open game holds an active match (<c>TableMatchService.LinkActiveMatchAsync</c>).
     /// </summary>
     private Task LockLinkedTablesAsync(Guid activeMatchId) =>
         dbContext.FoosballTables
-            .Where(t => dbContext.TableMatches.Any(m => m.TableId == t.Id && m.ActiveMatchId == activeMatchId))
+            .Where(t => dbContext.TableMatches.Any(m =>
+                m.TableId == t.Id && m.ActiveMatchId == activeMatchId &&
+                (m.Status == TableMatchStatus.Live || m.Status == TableMatchStatus.Finished)))
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.StateVersion, t => t.StateVersion + 1));
 
     /// <param name="ratedMatchId">The match its result was rated as; null when it ends without one.</param>
@@ -527,7 +530,7 @@ public class V3MatchMakingService(
             tableMatch.OwnsActiveMatch = false;
         }
 
-        // The result is the newest game's: an earlier one (abandoned, then linked again) stays claimable.
+        // One game: linking the match again makes an earlier game give it up. Should there be more, the newest.
         if (ratedMatchId is not null && tableMatches.FirstOrDefault() is { } played)
         {
             played.Status = TableMatchStatus.Submitted;
