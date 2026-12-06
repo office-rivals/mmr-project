@@ -49,8 +49,8 @@ The API serves the table hardware (goal counters and scoreboards) and the app sc
   - Scoreboard "New game": on a live match, **Save** finishes it (the board shows the result and its
     claim QR) and **Discard** throws it away (a linked match restarts at 0 : 0 with the same teams).
     On a finished linked match it is a **rematch**: the same teams at the same ends, at 0 : 0. On a
-    finished unlinked match it starts a new game: the lobby when the table can scan players in,
-    otherwise a live 0 : 0 match.
+    finished unlinked match (or a linked one of the league the table has since moved from) it starts a
+    new game: the lobby when the table can scan players in, otherwise a live 0 : 0 match.
   - It **finishes** when a team reaches the league's winning score, on "New game → Save", on a
     "sleep" status from a table device (no activity for 2 min), or after
     `Hardware:LiveMatchTimeoutMinutes` (default 30) with no activity. A match that ends at 0 : 0 is

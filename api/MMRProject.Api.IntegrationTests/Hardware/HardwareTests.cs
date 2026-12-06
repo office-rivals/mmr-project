@@ -687,6 +687,32 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
     }
 
     [Fact]
+    public async Task Tables_MovedToAnotherLeague_DontRematchInTheOldOne()
+    {
+        var (t, board, goalA, cards) = await SetupLobbyAsync();
+        await FillLobbyAsync(board, t, cards[..4]);
+        await GenerateAsync(board, t);
+        for (var seq = 1; seq <= 10; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        await DueNowAsync();
+        Assert.Equal(1, await SubmitDueAsync());
+        var other = await CreateLeague(t.Org.Id, "Other", "other", teamSize: 2, winningScore: 10);
+        await CreateSeason(t.Org.Id, other.Id);
+        AuthenticateAs("owner");
+        Assert.Equal(HttpStatusCode.OK, (await Client.PutAsJsonAsync($"{t.Admin}/tables/{t.TableId}",
+            new UpsertTableRequest { Name = "Table 1", LeagueId = other.Id })).StatusCode);
+
+        // New game on the game rated in the old league: the new league's lobby, not that game's teams again.
+        var next = await ReadDeviceJson<ScoreboardStateResponse>(await PostAction(board, t,
+            new { type = "new_game", expected_version = (await GetBoard(board, t)).Version, save = true }));
+        Assert.Equal((null, "Other", 0), (next.Match, next.Roster!.LeagueName, next.Roster.Players.Count));
+        Assert.Empty(await ListActiveMatchesAsync(t));
+    }
+
+    [Fact]
     public async Task AdminEdits_RacingGoals_NeverRepeatAStateVersion()
     {
         var t = await SetupTableAsync();

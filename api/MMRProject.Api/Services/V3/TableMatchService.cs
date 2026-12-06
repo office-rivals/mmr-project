@@ -635,6 +635,12 @@ public class TableMatchService(
         }
 
         var settled = await SettleLinkedAsync(table, match, now);
+        // A rematch is rated in the table's league: once the table has moved, the old league's teams aren't its.
+        if (settled?.LeagueId != table.LeagueId)
+        {
+            settled = null;
+        }
+
         if (settled is null && await RosterLeagueAsync(table) is not null)
         {
             ClearBoard(table, now);
