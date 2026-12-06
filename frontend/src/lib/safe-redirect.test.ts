@@ -14,6 +14,9 @@ describe('safeRedirectPath', () => {
     'javascript:alert(1)',
     '//evil.example',
     '///evil.example',
+    // Another origin with a `//` path: only the origin check stops these.
+    '//x//evil.example',
+    '/\\x//evil.example',
     '/\\evil.example',
     '\\\\evil.example',
     '/\t/evil.example',
