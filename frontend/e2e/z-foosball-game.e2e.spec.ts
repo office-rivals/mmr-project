@@ -149,3 +149,39 @@ test('a game counted by the goal counters is followed live and saved', async ({
   await expect(score).toBeVisible();
   await expect(finished).toHaveCount(0);
 });
+
+test('a table deleted under an open live page says so and stops reconnecting', async ({
+  page,
+  context,
+}) => {
+  // The admin makes a table; a player opens its live page.
+  await page.goto('/admin/test-org/hardware');
+  const name = page.locator('#name-new');
+  await expect(async () => {
+    if (!(await name.isVisible()))
+      await page.getByRole('button', { name: 'New table' }).click();
+    await expect(name).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+  await name.fill('Throwaway');
+  await page.locator('#league-new').selectOption({ label: 'Test League' });
+  await page.getByRole('button', { name: 'Create table' }).click();
+  const card = page
+    .locator('[data-slot="card"]')
+    .filter({ hasText: 'Throwaway' });
+  await expect(card.getByRole('button', { name: 'Edit' })).toBeVisible();
+
+  const phone = await context.newPage();
+  await phone.goto('/test-org/test-league/tables');
+  await phone.getByRole('link', { name: /Throwaway/ }).click();
+  const score = phone.getByRole('region', { name: 'Live score' });
+  await expect(score).toContainText('No game running');
+
+  await card.getByRole('button', { name: 'Edit' }).click();
+  await card.getByRole('button', { name: 'Delete' }).click();
+  await expect(card).toHaveCount(0);
+
+  await expect(score).toContainText('This table is no longer here.');
+  await phone.getByRole('link', { name: 'All tables' }).click();
+  await expect(phone.getByRole('heading', { name: 'Tables' })).toBeVisible();
+  await expect(phone.getByRole('link', { name: /Throwaway/ })).toHaveCount(0);
+});

@@ -1,3 +1,4 @@
+import { isRedirect } from '@tanstack/react-router';
 import { SILENT_AFTER_MS } from './format';
 import type {
   LiveDevice,
@@ -165,6 +166,53 @@ export const linkFailure = (status: number, apiMessage: string) => ({
   error: linkRefusalText(apiMessage),
   refused: status >= 400 && status < 500,
 });
+
+/** The live feed is over for good: no retry brings it back. */
+export type LiveEnd = { ended: 'not-found' | 'signed-out' };
+
+/** The API status that ends the feed, or null for a failure that may pass. */
+export const liveEndFor = (status: number): LiveEnd | null =>
+  status === 401
+    ? { ended: 'signed-out' }
+    : status === 403 || status === 404
+      ? { ended: 'not-found' }
+      : null;
+
+export class LiveEnded extends Error {
+  readonly reason: LiveEnd['ended'];
+
+  constructor(reason: LiveEnd['ended']) {
+    super(`The live feed ended: ${reason}`);
+    this.name = 'LiveEnded';
+    this.reason = reason;
+  }
+}
+
+export const LIVE_ENDED_TEXT: Record<LiveEnd['ended'], string> = {
+  'not-found': 'This table is no longer here.',
+  'signed-out': 'You’re signed out.',
+};
+
+/**
+ * One poll of the live feed. Its end (the table was deleted, the session is
+ * over) is thrown as LiveEnded, so the page can stop asking and say so; any
+ * other failure is thrown as it came and retried ("Reconnecting…").
+ */
+export async function pollLive(
+  poll: () => Promise<LiveTableResponse | LiveEnd>
+): Promise<LiveTableResponse> {
+  let answer: LiveTableResponse | LiveEnd;
+  try {
+    answer = await poll();
+  } catch (error) {
+    // Signed out, the auth guard answers a server function with its redirect
+    // to the login page.
+    if (isRedirect(error)) throw new LiveEnded('signed-out');
+    throw error;
+  }
+  if ('ended' in answer) throw new LiveEnded(answer.ended);
+  return answer;
+}
 
 export type LiveChange = { type: 'goal' | 'undo'; end: TableEnd };
 

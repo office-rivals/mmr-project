@@ -52,6 +52,25 @@ test.describe('Live table on the phone', () => {
     await expect(sheet).toBeHidden();
   });
 
+  test('says so when the session ends, instead of reconnecting forever', async ({
+    page,
+  }) => {
+    await page.goto(`${LEAGUE_URL}/tables/${TABLE_1}`);
+    const score = page.getByRole('region', { name: 'Live score' });
+    await expect(score).toContainText(/Red\s*3\s*:\s*White\s*2/);
+
+    // This browser only: the next poll is answered by the auth guard.
+    await page.context().clearCookies();
+    await expect(score).toContainText('You’re signed out.');
+    await expect(page.getByRole('button', { name: 'New game' })).toBeDisabled();
+
+    // A page load goes to sign in, and comes back here afterwards.
+    await page.getByRole('button', { name: 'Sign in again' }).click();
+    await expect(page).toHaveURL(
+      /\/login.*redirect_url=%2Ftest-org%2Ftest-league%2Ftables%2F/
+    );
+  });
+
   test("a finished table's link opens Who played?", async ({ page }) => {
     await page.goto('/t/table-2');
     await expect(page).toHaveURL(new RegExp(`/submit\\?table=${TABLE_2}`));

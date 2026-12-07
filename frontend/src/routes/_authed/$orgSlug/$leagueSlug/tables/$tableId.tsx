@@ -23,14 +23,18 @@ import {
 } from '@/components/ui/dialog';
 import { LastSeen } from '@/features/foosball/last-seen';
 import {
+  LIVE_ENDED_TEXT,
+  LiveEnded,
   columns,
   deviceTroubleLines,
   endLabel,
   lastGoalText,
   linkFailure,
   liveChange,
+  liveEndFor,
   nameOf,
   newGameVersion,
+  pollLive,
   scoreOf,
   statusLine,
   undoneText,
@@ -48,6 +52,7 @@ import type {
   TableEnd,
   TablePlayerResponse,
 } from '@/features/foosball/api';
+import type { LiveEnd } from '@/features/foosball/live';
 
 const leagueRoute = getRouteApi('/_authed/$orgSlug/$leagueSlug');
 
@@ -71,17 +76,28 @@ const loadTableFn = createServerFn({ method: 'GET' })
     return { live, claimable, activeMatches };
   });
 
-/** Long-poll: answers when the version moves past `since`, or after the wait. */
+/**
+ * Long-poll: answers when the version moves past `since`, or after the wait.
+ * A table that is gone or a session that is over is an answer too, not an
+ * error: the page stops polling on it.
+ */
 const liveFn = createServerFn({ method: 'GET' })
   .validator((input: Ids & { since?: number }) => input)
-  .handler(async ({ data }): Promise<LiveTableResponse> =>
-    (await requireApiClientV3()).foosballApi.getLive(
-      data.orgId,
-      data.tableId,
-      data.since,
-      LONG_POLL_WAIT_S
-    )
-  );
+  .handler(async ({ data }): Promise<LiveTableResponse | LiveEnd> => {
+    const { foosballApi } = await requireApiClientV3();
+    try {
+      return await foosballApi.getLive(
+        data.orgId,
+        data.tableId,
+        data.since,
+        LONG_POLL_WAIT_S
+      );
+    } catch (err) {
+      const end = liveEndFor((await getApiErrorDetails(err, '')).status);
+      if (end) return end;
+      throw err;
+    }
+  });
 
 const claimableFn = createServerFn({ method: 'GET' })
   .validator((ids: Ids) => ids)
@@ -282,20 +298,26 @@ function TablePage() {
   const liveQuery = useQuery({
     queryKey: liveKey(tableId),
     queryFn: () =>
-      liveFn({
-        data: {
-          ...ids,
-          since: queryClient.getQueryData<LiveTableResponse>(liveKey(tableId))
-            ?.version,
-        },
-      }),
+      pollLive(() =>
+        liveFn({
+          data: {
+            ...ids,
+            since: queryClient.getQueryData<LiveTableResponse>(liveKey(tableId))
+              ?.version,
+          },
+        })
+      ),
     initialData: data.live,
-    refetchInterval: 1000,
+    // Until the feed ends for good; a failure that may pass is asked again.
+    refetchInterval: (query) =>
+      query.state.error instanceof LiveEnded ? false : 1000,
     retry: false,
   });
   const live = liveQuery.data;
   const { table, match, roster } = live;
-  const stale = now - liveQuery.dataUpdatedAt > STALE_AFTER_MS;
+  const ended =
+    liveQuery.error instanceof LiveEnded ? liveQuery.error.reason : null;
+  const stale = !!ended || now - liveQuery.dataUpdatedAt > STALE_AFTER_MS;
 
   const claimable = useQuery({
     queryKey: ['foosball-claimable', tableId, live.version],
@@ -435,11 +457,13 @@ function TablePage() {
           aria-live="polite"
           suppressHydrationWarning
         >
-          {stale
-            ? 'Reconnecting…'
-            : undone && now < undone.until
-              ? undone.text
-              : statusLine(table, match, winningScore, now)}
+          {ended
+            ? LIVE_ENDED_TEXT[ended]
+            : stale
+              ? 'Reconnecting…'
+              : undone && now < undone.until
+                ? undone.text
+                : statusLine(table, match, winningScore, now)}
         </p>
         {goalLine && (
           <p
@@ -450,6 +474,23 @@ function TablePage() {
           </p>
         )}
       </section>
+
+      {ended === 'signed-out' && (
+        // A page load: the guard sends it to sign in and back here.
+        <Button variant="outline" onClick={() => window.location.reload()}>
+          Sign in again
+        </Button>
+      )}
+      {ended === 'not-found' && (
+        <Button variant="outline" asChild>
+          <Link
+            to="/$orgSlug/$leagueSlug/tables"
+            params={{ orgSlug: league.orgSlug, leagueSlug: league.leagueSlug }}
+          >
+            All tables
+          </Link>
+        </Button>
+      )}
 
       {match?.status === 'Live' && match.scoreA + match.scoreB > 0 && (
         <Button

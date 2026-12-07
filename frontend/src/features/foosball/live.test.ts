@@ -1,12 +1,16 @@
+import { redirect } from '@tanstack/react-router';
 import { expect, it } from 'vitest';
 import {
+  LiveEnded,
   columns,
   deviceTroubleLines,
   lastGoalText,
   linkFailure,
   linkRefusalText,
   liveChange,
+  liveEndFor,
   newGameVersion,
+  pollLive,
   statusLine,
   undoneText,
   winner,
@@ -215,4 +219,27 @@ it('reloads the matchmade games after a refusal, not after a failed request', ()
     error: 'Failed to link the match',
     refused: false,
   });
+});
+
+it('ends the live feed on a definite answer, and only then', async () => {
+  expect(liveEndFor(404)).toEqual({ ended: 'not-found' });
+  expect(liveEndFor(401)).toEqual({ ended: 'signed-out' });
+  // The API is down or slow: worth asking again.
+  expect(liveEndFor(500)).toBeNull();
+  expect(liveEndFor(503)).toBeNull();
+
+  const answer = { version: 7, match: match() } as LiveTableResponse;
+  expect(await pollLive(async () => answer)).toBe(answer);
+
+  // The table was deleted.
+  await expect(
+    pollLive(async () => ({ ended: 'not-found' }))
+  ).rejects.toMatchObject({ name: 'LiveEnded', reason: 'not-found' });
+  // Signed out: the auth guard answers the server function with a redirect.
+  await expect(
+    pollLive(() => Promise.reject(redirect({ href: '/login' })))
+  ).rejects.toBeInstanceOf(LiveEnded);
+  // Anything else stays the failure it was, to be retried.
+  const offline = new Error('Failed to fetch');
+  await expect(pollLive(() => Promise.reject(offline))).rejects.toBe(offline);
 });
