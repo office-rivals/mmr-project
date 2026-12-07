@@ -27,7 +27,7 @@ import {
   deviceTroubleLines,
   endLabel,
   lastGoalText,
-  linkRefusalText,
+  linkFailure,
   liveChange,
   nameOf,
   newGameVersion,
@@ -121,7 +121,7 @@ const newGameFn = createServerFn({ method: 'POST' })
 
 const linkFn = createServerFn({ method: 'POST' })
   .validator((input: Ids & { activeMatchId: string }) => input)
-  .handler(async ({ data }): Promise<{ error?: string }> => {
+  .handler(async ({ data }): Promise<{ error?: string; refused?: boolean }> => {
     const { foosballApi } = await requireApiClientV3();
     try {
       await foosballApi.linkActiveMatch(
@@ -136,7 +136,7 @@ const linkFn = createServerFn({ method: 'POST' })
         err,
         'Failed to link the match'
       );
-      return failServerAction(status, { error: linkRefusalText(message) });
+      return failServerAction(status, linkFailure(status, message));
     }
   });
 
@@ -358,9 +358,9 @@ function TablePage() {
     mutationFn: (activeMatchId: string) =>
       linkFn({ data: { ...ids, activeMatchId } }),
     onSuccess: async (result) => {
-      if (result.error) return setError(result.error);
-      setError(null);
-      await router.invalidate();
+      setError(result.error ?? null);
+      // Linked, or refused: either way the games offered here have changed.
+      if (!result.error || result.refused) await router.invalidate();
     },
     onError: () => setError('Failed to link the match'),
   });

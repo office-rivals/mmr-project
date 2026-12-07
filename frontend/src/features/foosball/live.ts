@@ -156,6 +156,16 @@ export const linkRefusalText = (apiMessage: string) =>
   LINK_REFUSALS.find(([pattern]) => pattern.test(apiMessage))?.[1] ??
   apiMessage;
 
+/**
+ * A failed link for the page. `refused`: the API answered no, so the games
+ * the page offers are out of date and it reloads them. Not when the request
+ * itself failed: the reload would fail too, and replace the page.
+ */
+export const linkFailure = (status: number, apiMessage: string) => ({
+  error: linkRefusalText(apiMessage),
+  refused: status >= 400 && status < 500,
+});
+
 export type LiveChange = { type: 'goal' | 'undo'; end: TableEnd };
 
 /** What changed between two answers: a goal (which end) or an undo. */

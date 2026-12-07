@@ -3,6 +3,7 @@ import {
   columns,
   deviceTroubleLines,
   lastGoalText,
+  linkFailure,
   linkRefusalText,
   liveChange,
   newGameVersion,
@@ -199,4 +200,19 @@ it("says in the page's words why a matchmade game can't be linked", () => {
   expect(linkRefusalText('Failed to link the match')).toBe(
     'Failed to link the match'
   );
+});
+
+it('reloads the matchmade games after a refusal, not after a failed request', () => {
+  expect(
+    linkFailure(409, 'This active match was just linked to another table')
+  ).toEqual({
+    error: 'That game was just started at another table.',
+    refused: true,
+  });
+  expect(linkFailure(404, 'Active match not found').refused).toBe(true);
+  // No answer from the API (getApiErrorDetails' fallback).
+  expect(linkFailure(500, 'Failed to link the match')).toEqual({
+    error: 'Failed to link the match',
+    refused: false,
+  });
 });
