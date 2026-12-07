@@ -59,9 +59,12 @@ test.describe('Live table on the phone', () => {
     const score = page.getByRole('region', { name: 'Live score' });
     await expect(score).toContainText(/Red\s*3\s*:\s*White\s*2/);
 
-    // This browser only: the next poll is answered by the auth guard.
+    // This browser only: the next poll is answered by the auth guard. One
+    // such answer isn't believed, so the page asks again before it says so.
     await page.context().clearCookies();
-    await expect(score).toContainText('You’re signed out.');
+    await expect(score).toContainText('You’re signed out.', {
+      timeout: 15_000,
+    });
     await expect(page.getByRole('button', { name: 'New game' })).toBeDisabled();
 
     // A page load goes to sign in, and comes back here afterwards.

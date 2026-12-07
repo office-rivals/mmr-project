@@ -1,3 +1,4 @@
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { redirect } from '@tanstack/react-router';
 import { expect, it } from 'vitest';
 import {
@@ -9,6 +10,7 @@ import {
   linkRefusalText,
   liveChange,
   liveEndFor,
+  liveInterval,
   newGameVersion,
   pollLive,
   statusLine,
@@ -239,9 +241,49 @@ it('ends the live feed on a definite answer, and only then', async () => {
   ).rejects.toMatchObject({ name: 'LiveEnded', reason: 'not-found' });
   // Signed out: the auth guard answers the server function with a redirect.
   await expect(
-    pollLive(() => Promise.reject(redirect({ href: '/login' })))
+    pollLive(() => Promise.reject(redirect({ href: '/login' })), 0)
   ).rejects.toBeInstanceOf(LiveEnded);
   // Anything else stays the failure it was, to be retried.
   const offline = new Error('Failed to fetch');
   await expect(pollLive(() => Promise.reject(offline))).rejects.toBe(offline);
+});
+
+it('resumes the live feed when a signed-out answer does not hold', async () => {
+  const signedOut = () => Promise.reject(redirect({ href: '/login' }));
+  const answer = (version: number) =>
+    ({ version, match: match() }) as LiveTableResponse;
+  const answers = (polls: (() => Promise<LiveTableResponse>)[]) => () =>
+    pollLive(() => polls.shift()!(), 0);
+
+  // Once, e.g. the session cookie was being refreshed as the phone woke:
+  // asked again, and the feed never ended.
+  expect((await answers([signedOut, async () => answer(2)])()).version).toBe(2);
+
+  // Twice: the page says so, keeps asking slowly, and is back on an answer.
+  const observer = new QueryObserver(new QueryClient(), {
+    queryKey: ['foosball-live', 't1'],
+    queryFn: answers([signedOut, signedOut, async () => answer(3)]),
+    initialData: answer(1),
+    // Only the refetches below ask.
+    staleTime: Infinity,
+    retry: false,
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  await observer.refetch();
+  const ended = observer.getCurrentResult().error;
+  expect(ended).toMatchObject({ name: 'LiveEnded', reason: 'signed-out' });
+  expect(liveInterval(ended)).toBe(10_000);
+
+  await observer.refetch();
+  const resumed = observer.getCurrentResult();
+  unsubscribe();
+  expect(resumed.data?.version).toBe(3);
+  expect(resumed.error).toBeNull();
+  expect(liveInterval(resumed.error)).toBe(1000);
+
+  // The table is gone or out of reach: no answer will be another.
+  expect(liveInterval(new LiveEnded('not-found'))).toBe(false);
+  expect(liveInterval(new LiveEnded('no-access'))).toBe(false);
+  // A failure that may pass is asked again as before.
+  expect(liveInterval(new Error('Failed to fetch'))).toBe(1000);
 });

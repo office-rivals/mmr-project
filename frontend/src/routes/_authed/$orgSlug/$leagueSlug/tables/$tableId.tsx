@@ -32,6 +32,7 @@ import {
   linkFailure,
   liveChange,
   liveEndFor,
+  liveInterval,
   nameOf,
   newGameVersion,
   pollLive,
@@ -308,9 +309,7 @@ function TablePage() {
         })
       ),
     initialData: data.live,
-    // Until the feed ends for good; a failure that may pass is asked again.
-    refetchInterval: (query) =>
-      query.state.error instanceof LiveEnded ? false : 1000,
+    refetchInterval: (query) => liveInterval(query.state.error),
     retry: false,
   });
   const live = liveQuery.data;

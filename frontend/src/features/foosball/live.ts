@@ -167,7 +167,10 @@ export const linkFailure = (status: number, apiMessage: string) => ({
   refused: status >= 400 && status < 500,
 });
 
-/** The live feed is over for good: no retry brings it back. */
+/**
+ * The live feed is over. For good when the table is gone or access to it was
+ * lost; signed out is asked again now and then (liveInterval).
+ */
 export type LiveEnd = { ended: 'not-found' | 'no-access' | 'signed-out' };
 
 /** The API status that ends the feed, or null for a failure that may pass. */
@@ -199,24 +202,46 @@ export const LIVE_ENDED_TEXT: Record<LiveEnd['ended'], string> = {
 
 /**
  * One poll of the live feed. Its end (the table was deleted, the session is
- * over) is thrown as LiveEnded, so the page can stop asking and say so; any
- * other failure is thrown as it came and retried ("Reconnecting…").
+ * over) is thrown as LiveEnded, so the page can say so; any other failure is
+ * thrown as it came and retried ("Reconnecting…").
+ *
+ * One signed-out answer is not the end. The session cookie is short-lived
+ * and refreshed by the page: a poll sent as a phone wakes can carry the old
+ * one and be read as signed out while the user is not. So it is asked once
+ * more, a little later, before the page says so.
  */
 export async function pollLive(
-  poll: () => Promise<LiveTableResponse | LiveEnd>
+  poll: () => Promise<LiveTableResponse | LiveEnd>,
+  confirmSignedOutAfterMs = 3000
 ): Promise<LiveTableResponse> {
-  let answer: LiveTableResponse | LiveEnd;
-  try {
-    answer = await poll();
-  } catch (error) {
-    // Signed out, the auth guard answers a server function with its redirect
-    // to the login page.
-    if (isRedirect(error)) throw new LiveEnded('signed-out');
-    throw error;
+  const ask = () =>
+    poll().catch((error): LiveEnd => {
+      // Signed out, the auth guard answers a server function with its
+      // redirect to the login page.
+      if (isRedirect(error)) return { ended: 'signed-out' };
+      throw error;
+    });
+  let answer = await ask();
+  if ('ended' in answer && answer.ended === 'signed-out') {
+    await new Promise((done) => setTimeout(done, confirmSignedOutAfterMs));
+    answer = await ask();
   }
   if ('ended' in answer) throw new LiveEnded(answer.ended);
   return answer;
 }
+
+/**
+ * When to ask the live feed next, after `error` (null: an answer). Never
+ * again once the table is gone or out of reach. Signed out is still asked,
+ * slowly: the next answer clears it, so a session that was only being
+ * refreshed, or is back, resumes the feed without a reload.
+ */
+export const liveInterval = (error: unknown): number | false =>
+  !(error instanceof LiveEnded)
+    ? 1000
+    : error.reason === 'signed-out'
+      ? 10_000
+      : false;
 
 export type LiveChange = { type: 'goal' | 'undo'; end: TableEnd };
 
