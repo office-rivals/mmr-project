@@ -272,7 +272,7 @@ access (league player, or moderator and up), **Mod** = Moderator or Owner, **Own
 | GET | `/tables/{tableId}/stats?from=&to=&tz=` | Member | → `TableStatsResponse` (see Occupancy and stats) |
 | GET | `/tables/stats?from=&to=&tz=` | Member | → `TablesStatsOverviewResponse`: every table's headline numbers |
 | GET | `/table-matches?tableId=` | Member | → `TableMatchResponse[]`: claimable matches (finished, unsubmitted, unlinked, within the claim window), newest first. `tableId` is optional. |
-| POST | `/leagues/{leagueId}/table-matches/{tableMatchId}/claim` | League | `ClaimTableMatchRequest` → `MatchResponse` (the new match, `source: "Table"`). 400 when `leagueId` isn't the table's league. |
+| POST | `/leagues/{leagueId}/table-matches/{tableMatchId}/claim` | League | `ClaimTableMatchRequest` → `MatchResponse` (the new match, `source: "Table"`). 400 when `leagueId` isn't the table's league. Send the score the claimer was shown as `expectedScoreA`/`expectedScoreB` (optional, each checked when given): 409 when the game's score is no longer that (a goal, an undo, or a queued goal that arrived late), and nothing is rated; show the new score and ask again. |
 | POST | `/leagues/{leagueId}/active-matches/{activeMatchId}/link-table` | League | `LinkTableRequest` → `LiveTableResponse`. 400 when the table plays in another league. One open game holds an active match: a finished game that had it (on any table) gives it up and stays claimable as an unlinked one. 409 when it is live on another table, or its finished game is waiting for the auto-submit. |
 
 **Claim**: you can claim a `Live` or `Finished` match. A live one is finished first.
@@ -457,7 +457,8 @@ TableMatchResponse   { id, tableId, status: TableMatchStatus, startedAt, endedAt
 PreviousTableMatchResponse { id, matchId, leagueId, playersA: TablePlayerResponse[], playersB: TablePlayerResponse[] }
 TablePlayerResponse  { leaguePlayerId, displayName?, username?, color?: 0..5, colorHex?: '#rrggbb' }  // colour: scanned-in players
 
-ClaimTableMatchRequest { teams?: { end: TableEnd, players: SubmitMatchPlayerRequest[] }[] }
+ClaimTableMatchRequest { teams?: { end: TableEnd, players: SubmitMatchPlayerRequest[] }[],
+                         expectedScoreA?: number, expectedScoreB?: number }
 LinkTableRequest       { tableId, teamIndexAtEndA?: 0 | 1 }   // which active-match team plays at end A
 
 OrphanGoalResponse   { id, eventId, deviceId, tableId?, end?: TableEnd /* team it would have counted for */,

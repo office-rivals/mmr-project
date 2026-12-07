@@ -810,6 +810,46 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
     }
 
     [Fact]
+    public async Task Claim_IsRefused_WhenTheScoreChangedSinceTheClaimerLooked()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        var goalB = await ClaimAsync(t, DeviceRole.Goal, TableEnd.B);
+        for (var seq = 1; seq <= 10; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        // The game was 10 to 5 minutes ago. The claimer opens it: 0 : 10.
+        await ShiftMatchesAsync(TimeSpan.FromMinutes(-5), TimeSpan.FromMinutes(-10));
+        var seen = Assert.Single((await ReadJsonAsync<List<TableMatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/table-matches?tableId={t.TableId}")))!);
+        // Meanwhile goal B's counter comes back online with a goal it queued during the game: 1 : 10.
+        await PostGoal(goalB, t, 1, occurredAt: DateTimeOffset.UtcNow.AddMinutes(-7));
+
+        var players = await SeedPlayersAsync(t, "a1", "a2", "b1", "b2");
+        Task<HttpResponseMessage> Claim(int scoreA, int scoreB) => Client.PostAsJsonAsync(
+            $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/table-matches/{seen.Id}/claim",
+            new ClaimTableMatchRequest
+            {
+                ExpectedScoreA = scoreA,
+                ExpectedScoreB = scoreB,
+                Teams =
+                [
+                    new ClaimTableMatchTeamRequest { End = TableEnd.A, Players = [players[0], players[1]] },
+                    new ClaimTableMatchTeamRequest { End = TableEnd.B, Players = [players[2], players[3]] },
+                ],
+            });
+        Assert.Equal(HttpStatusCode.Conflict, (await Claim(seen.ScoreA, seen.ScoreB)).StatusCode);
+        Assert.Empty((await ReadJsonAsync<List<MatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/matches")))!);
+
+        // Looked at again, the same claim goes through with the score as it now is.
+        var rated = (await ReadJsonAsync<MatchResponse>(await Claim(1, 10)))!;
+        Assert.Equal([1, 10], rated.Teams.OrderBy(team => team.Index).Select(team => team.Score));
+    }
+
+    [Fact]
     public async Task Claim_IsRefusedOnceTheClaimWindowHasPassed()
     {
         var t = await SetupTableAsync();

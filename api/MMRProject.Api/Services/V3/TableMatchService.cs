@@ -1365,6 +1365,13 @@ public class TableMatchService(
                 throw new InvalidArgumentException("This match is too old to claim");
             }
 
+            // Under the table lock: no goal, undo or queued goal can change the score between this and the rating.
+            if (request.ExpectedScoreA is { } expectedA && expectedA != match.ScoreA ||
+                request.ExpectedScoreB is { } expectedB && expectedB != match.ScoreB)
+            {
+                throw new ConflictException("The score changed: check it and try again");
+            }
+
             match.EndedAt ??= now;
             match.Status = TableMatchStatus.Finished;
 
