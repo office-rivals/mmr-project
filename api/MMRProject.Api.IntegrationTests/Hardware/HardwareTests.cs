@@ -680,6 +680,98 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
     }
 
     [Fact]
+    public async Task AFirstGoalThatArrivesLate_StartsTheGame_WhenItIsOnlyMinutesOld()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        var board = await ClaimAsync(t, DeviceRole.Scoreboard, TableEnd.A);
+
+        // Too old to be the kick-off of a game now: an orphan, as before.
+        var old = await PostGoal(goalA, t, 1, occurredAt: DateTimeOffset.UtcNow.AddMinutes(-16));
+        Assert.Equal((HttpStatusCode.Created, ""), (old.StatusCode, await old.Content.ReadAsStringAsync()));
+        Assert.Null((await GetBoard(board, t)).Match);
+
+        // Kick-off during a Wi-Fi drop: the counter's retries get through 75 s later. No game is on, none fits.
+        var occurredAt = DateTimeOffset.UtcNow.AddSeconds(-75);
+        var late = await ReadDeviceJson<EventScoreResponse>(await PostGoal(goalA, t, 2, occurredAt: occurredAt));
+        Assert.Equal((0, 1, TableMatchStatus.Live), (late.ScoreA, late.ScoreB, late.Status));
+        // The game began when that goal was scored, and the next goal is the same game's.
+        var next = await ReadDeviceJson<EventScoreResponse>(await PostGoal(goalA, t, 3));
+        Assert.Equal((0, 2), (next.ScoreA, next.ScoreB));
+        var live = (await ReadJsonAsync<LiveTableResponse>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/tables/{t.TableId}/live")))!;
+        Assert.InRange((live.Match!.StartedAt - occurredAt).TotalMilliseconds, -1, 1);
+
+        AuthenticateAs("owner");
+        Assert.Single((await ReadJsonAsync<List<OrphanGoalResponse>>(await Client.GetAsync($"{t.Admin}/orphan-goals")))!);
+    }
+
+    [Fact]
+    public async Task ADelayedFirstGoal_AfterNewGame_StartsTheNextGame_NotThePreviousOne()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        var board = await ClaimAsync(t, DeviceRole.Scoreboard, TableEnd.A);
+
+        // Game 1: one goal, and three minutes later "New game" (saved) ends it. That was 105 s ago.
+        await PostGoal(goalA, t, 1);
+        await AgeLiveMatchesAsync(TimeSpan.FromMinutes(3));
+        await PostAction(board, t, new { type = "new_game", expected_version = (await GetBoard(board, t)).Version, save = true });
+        await ShiftMatchesAsync(TimeSpan.FromSeconds(-105), TimeSpan.FromMinutes(-10));
+
+        // The next game's first goal, scored 30 s after that press, gets through 75 s late.
+        var late = await ReadDeviceJson<EventScoreResponse>(
+            await PostGoal(goalA, t, 2, occurredAt: DateTimeOffset.UtcNow.AddSeconds(-75)));
+        Assert.Equal((0, 1, TableMatchStatus.Live), (late.ScoreA, late.ScoreB, late.Status));
+        var playing = (await GetBoard(board, t)).Match!;
+        Assert.Equal(("live", 0, 1), (playing.Status, playing.Left.Score, playing.Right.Score));
+
+        // Game 1 keeps its score.
+        var finished = Assert.Single((await ReadJsonAsync<List<TableMatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/table-matches?tableId={t.TableId}")))!);
+        Assert.Equal((0, 1), (finished.ScoreA, finished.ScoreB));
+        AuthenticateAs("owner");
+        Assert.Empty((await ReadJsonAsync<List<OrphanGoalResponse>>(await Client.GetAsync($"{t.Admin}/orphan-goals")))!);
+    }
+
+    [Fact]
+    public async Task AQueuedGoal_JustAfterAGameThatIdledOut_IsStillThatGames()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        await PostGoal(goalA, t, 1);
+        // Nobody ended it: the timeout closed it, 105 s ago. Its end isn't a moment the players chose.
+        await AgeLiveMatchesAsync(TimeSpan.FromHours(1));
+        using (var scope = Factory.Services.CreateScope())
+        {
+            Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<ITableMatchService>().CloseStaleMatchesAsync());
+        }
+
+        await ShiftMatchesAsync(TimeSpan.FromSeconds(-105), TimeSpan.FromHours(-2));
+
+        var queued = await ReadDeviceJson<EventScoreResponse>(
+            await PostGoal(goalA, t, 2, occurredAt: DateTimeOffset.UtcNow.AddSeconds(-75)));
+        Assert.Equal((0, 2, TableMatchStatus.Finished), (queued.ScoreA, queued.ScoreB, queued.Status));
+    }
+
+    [Fact]
+    public async Task AQueuedGoal_OfAGameThatWasThrownAway_StartsNoGame()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        var board = await ClaimAsync(t, DeviceRole.Scoreboard, TableEnd.A);
+        // A game from 10 minutes ago, discarded 30 s ago.
+        await PostGoal(goalA, t, 1);
+        await PostAction(board, t, new { type = "new_game", expected_version = (await GetBoard(board, t)).Version, save = false });
+        await ShiftMatchesAsync(TimeSpan.FromSeconds(-30), TimeSpan.FromMinutes(-10));
+
+        // Scored during it, sent now: minutes old, but not the first goal of a game after it.
+        var queued = await PostGoal(goalA, t, 2, occurredAt: DateTimeOffset.UtcNow.AddSeconds(-75));
+        Assert.Equal((HttpStatusCode.Created, ""), (queued.StatusCode, await queued.Content.ReadAsStringAsync()));
+        Assert.Null((await GetBoard(board, t)).Match);
+    }
+
+    [Fact]
     public async Task SimultaneousFirstGoals_AtBothEnds_OpenOneMatch()
     {
         var t = await SetupTableAsync();

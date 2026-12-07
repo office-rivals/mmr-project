@@ -9,7 +9,7 @@ public enum OrphanReason
     /// <summary>The event names another table (queued before the device moved).</summary>
     OtherTable = 1,
 
-    /// <summary>A queued goal that fits no live or claimable match.</summary>
+    /// <summary>A queued goal that fits no live or claimable match, and is too old to start one.</summary>
     NoMatch = 2
 }
 

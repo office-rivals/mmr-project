@@ -81,13 +81,23 @@ The API serves the table hardware (goal counters and scoreboards) and the app sc
   2. The device's `occurred_at` (NTP, or null when not yet synced) is only used to spot a **queued**
      goal: one that is more than **60 s** older than where its receipt would put it, i.e. older than
      the live match's start, or older than now when no match is live. A queued goal goes to the
-     claimable finished match whose span (±60 s) contains it, and that match's score changes.
-  3. A goal that fits nowhere is kept as an **orphan**. That covers a queued goal that matches no
-     game, a goal from an unassigned device, and a goal tagged with another table (queued before its
+     claimable finished match that was on when it was scored, and that match's score changes. A
+     match is on from 60 s before its start. How long depends on how it ended:
+     - **The players ended it** (a win, or New game on the board or phone): until its end, exactly.
+       A goal scored after that is never this game's: it belongs to the next one.
+     - **It closed by idling** (the live-match timeout, or a counter's `sleep`): until 60 s after
+       its end.
+  3. A queued goal that fits no match **starts the next one** when no match is live, it is younger
+     than **15 min**, and no match on the table ended after it was scored (so it isn't a rated or
+     discarded game's goal). The match starts at the goal's `occurred_at`. This is a game's first
+     goal that got through late: the counter's retry backoff alone is 75 s.
+  4. A goal that still fits nowhere is kept as an **orphan**. That covers a queued goal that is
+     15 min old or more, or that matches no game while another one is live, a goal from an
+     unassigned device, and a goal tagged with another table (queued before its
      counter was moved; listed under the table it names). Each orphan is
      logged as a warning (`Orphan goal ...`, exported as an OTel log record) and listed under
      `GET /admin/orphan-goals`.
-  4. A goal counts at the goal its event names (`goal`, `A`/`B` as configured when it was counted),
+  5. A goal counts at the goal its event names (`goal`, `A`/`B` as configured when it was counted),
      so one queued before its counter was moved to the table's other end still scores for the right
      team. Without one, the counter's current end is used.
 - **Scoreboard orientation**: a reader faces the board, so they look towards its end. Players keep
