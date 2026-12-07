@@ -93,12 +93,19 @@ The API serves the table hardware (goal counters and scoreboards) and the app sc
      When two matches qualify, the one that was on at that very moment wins over one that began up
      to 60 s later: a won game's queued goal is that game's, not the next one's.
   4. A queued goal that was scored in no finished match is a game's **first goal that got through
-     late** (the counter's retry backoff alone is 75 s). It counts for the live match, whose start
-     moves back to the goal's `occurred_at`; with no live match it starts one that began then. So
-     first goals held up at both ends are one game, whichever arrives first. This applies only when
-     the goal is younger than **15 min** and no game on the table ended after it was scored (it
-     would be a rated or discarded game's goal, or from before that game). Clearing the board to
-     the lobby is not a game ending; the match then starts no earlier than that moment.
+     late** (the counter's retry backoff alone reaches 75 s, and tops out at 5 min). With no live
+     match it starts one, which began at the goal's `occurred_at`, when it is younger than
+     **15 min**. A live match takes it as its kick-off goal, and its start moves back to the goal's
+     `occurred_at`, so first goals held up at both ends are one game, whichever arrives first. That
+     holds only for a live match that **began with a goal**, and only for a goal scored at most
+     **5 min** before that match's start:
+     - a linked match began when its teams were made, so a goal from before that is a warm-up shot
+       or from the gap after the last game, not its kick-off;
+     - a goal from further back is a stray one, flushed from the queue when its counter woke.
+
+     Starting a match or joining one, no game on the table may have ended after the goal was scored (it would be a
+     rated or discarded game's goal, or from before that game). Clearing the board to the lobby is
+     not a game ending; the match then starts no earlier than that moment.
   5. A goal that still fits nowhere is kept as an **orphan**. That covers a queued goal that rule 4
      doesn't take, a goal from an
      unassigned device, and a goal tagged with another table (queued before its

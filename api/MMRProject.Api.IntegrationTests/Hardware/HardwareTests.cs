@@ -880,6 +880,55 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
     }
 
     [Fact]
+    public async Task AQueuedGoal_FromBeforeTheTeamsWereMade_IsNotThatGames()
+    {
+        var (t, board, goalA, cards) = await SetupLobbyAsync();
+        await FillLobbyAsync(board, t, cards[..4]);
+        var teams = (await GenerateAsync(board, t)).Match!;
+        Assert.Equal(("live", 0, 0), (teams.Status, teams.Left.Score, teams.Right.Score));
+
+        // A warm-up shot during scan-in, sent now. This game began when its teams were made, not with a goal.
+        var queued = await PostGoal(goalA, t, 1, occurredAt: DateTimeOffset.UtcNow.AddSeconds(-90));
+        Assert.Equal((HttpStatusCode.Created, ""), (queued.StatusCode, await queued.Content.ReadAsStringAsync()));
+        var game = (await GetBoard(board, t)).Match!;
+        Assert.Equal(("live", 0, 0), (game.Status, game.Left.Score, game.Right.Score));
+        AuthenticateAs("owner");
+        Assert.Single((await ReadJsonAsync<List<OrphanGoalResponse>>(await Client.GetAsync($"{t.Admin}/orphan-goals")))!);
+    }
+
+    [Theory]
+    [InlineData(4, true)]
+    [InlineData(6, false)]
+    public async Task AQueuedGoal_BeforeALiveGamesStart_JoinsItOnlyWithinTheRetryCeiling(int minutesBefore, bool joins)
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        var goalB = await ClaimAsync(t, DeviceRole.Goal, TableEnd.B);
+        var board = await ClaimAsync(t, DeviceRole.Scoreboard, TableEnd.A);
+        // A game is on, two goals in.
+        await PostGoal(goalB, t, 1);
+        await PostGoal(goalB, t, 2);
+
+        // A counter's retries give up waiting after 5 min at most: a goal from further back isn't this
+        // game's kick-off, it is a stray one flushed from the queue when its counter woke.
+        var queued = await PostGoal(goalA, t, 1, occurredAt: DateTimeOffset.UtcNow.AddMinutes(-minutesBefore));
+        Assert.Equal(HttpStatusCode.Created, queued.StatusCode);
+        Assert.Equal(joins, await queued.Content.ReadAsStringAsync() != "");
+        var game = (await GetBoard(board, t)).Match!;
+        Assert.Equal((2, joins ? 1 : 0), (game.Left.Score, game.Right.Score));
+    }
+
+    [Fact]
+    public async Task AGoalTenMinutesOld_StillStartsAGame_WhenNoneIsOn()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        var late = await ReadDeviceJson<EventScoreResponse>(
+            await PostGoal(goalA, t, 1, occurredAt: DateTimeOffset.UtcNow.AddMinutes(-10)));
+        Assert.Equal((0, 1, TableMatchStatus.Live), (late.ScoreA, late.ScoreB, late.Status));
+    }
+
+    [Fact]
     public async Task SimultaneousFirstGoals_AtBothEnds_OpenOneMatch()
     {
         var t = await SetupTableAsync();

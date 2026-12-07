@@ -113,6 +113,11 @@ public class TableMatchService(
     // passes the tolerance above). Older than this, nobody is playing that game any more.
     private static readonly TimeSpan LateFirstGoalWindow = TimeSpan.FromMinutes(15);
 
+    // A game that is already on takes such a goal only from this long before its start: the counters retry
+    // with an exponential backoff of 5 s to 5 min, so its kick-off goal can't be further back. Follows the
+    // firmware's backoff ceiling.
+    private static readonly TimeSpan LiveMatchKickOffWindow = TimeSpan.FromMinutes(5);
+
     // A goal counter reports "sleep" after idle_timeout_s without goals or movement. Only close a match
     // on it when the server saw no activity recently either (the other devices may still be busy).
     private static readonly TimeSpan SleepCloseGuard = TimeSpan.FromMinutes(2);
@@ -348,12 +353,17 @@ public class TableMatchService(
     /// The match a queued goal that was scored in no finished game counts for: the live one, which then
     /// began when the goal was scored, or a new one that begins then. Null (an orphan) when the goal is too
     /// old, or a game on the table ended after it was scored: it is then that game's own goal (rated or
-    /// thrown away), or from before it.
+    /// thrown away), or from before it. A live match takes it only as its kick-off goal: not a linked one
+    /// (it began when its teams were made, so a goal from before that is a warm-up shot or from the gap
+    /// after the last game), and not from longer before its start than a counter's retries can span (a
+    /// stray goal, flushed from the queue when its counter woke for this game).
     /// </summary>
     private async Task<TableMatch?> LateFirstGoalMatchAsync(FoosballTable table, TableMatch? current,
         DateTimeOffset occurredAt, DateTimeOffset now)
     {
-        if (occurredAt <= now - LateFirstGoalWindow)
+        var live = current is { Status: TableMatchStatus.Live } ? current : null;
+        if (occurredAt <= now - LateFirstGoalWindow ||
+            live is { ActiveMatchId: not null } || occurredAt < live?.StartedAt - LiveMatchKickOffWindow)
         {
             return null;
         }
@@ -370,10 +380,10 @@ public class TableMatchService(
         }
 
         var startedAt = endedSince.Select(m => m.StartedAt).Append(occurredAt).Max();
-        if (current is { Status: TableMatchStatus.Live })
+        if (live is not null)
         {
-            current.StartedAt = startedAt;
-            return current;
+            live.StartedAt = startedAt;
+            return live;
         }
 
         await ReleaseAbandonedAsync(current);
