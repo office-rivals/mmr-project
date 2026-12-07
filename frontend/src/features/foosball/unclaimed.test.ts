@@ -5,6 +5,7 @@ import {
   claimRequest,
   claimTeams,
   gameAfterRefusal,
+  gamesToOffer,
   tableGamesMatching,
 } from './unclaimed';
 import type { TableMatchResponse, TableResponse } from './api';
@@ -140,5 +141,61 @@ describe('gameAfterRefusal', () => {
       gameAfterRefusal(offered, tables(['t1', [game('m2', 8, 10, 60_000)]]))
     ).toBeNull();
     expect(gameAfterRefusal(offered, [])).toBeNull();
+  });
+});
+
+describe('gamesToOffer', () => {
+  // 10–7 was typed and offered as m1 (7–10). A late goal made it 8–10: the
+  // claim was refused and the game offered again at that score.
+  const typed = {
+    team1Score: 10,
+    team2Score: 7,
+    slots: { team1_player1: 'a' },
+  };
+  const [offered] = tableGamesMatching(
+    tables(['t1', [game('m1', 7, 10, 60_000)]]),
+    10,
+    7,
+    NOW
+  );
+  const waits = tables(['t1', [game('m1', 8, 10, 60_000)]]);
+  const refused = {
+    input: typed,
+    game: gameAfterRefusal(offered, waits)!,
+    error: 'The score at the table changed. Check it and try again.',
+  };
+
+  it('offers the refused game again when its offer was closed and Submit pressed', () => {
+    // The form gives a new object each time; no game has the typed score.
+    const again = structuredClone(typed);
+    expect(gamesToOffer(waits, again, null, NOW)).toEqual({ games: [] });
+    const { games, refusal } = gamesToOffer(waits, again, refused, NOW);
+    expect(games).toMatchObject([
+      { match: { id: 'm1', scoreA: 8, scoreB: 10 }, team1End: 'B' },
+    ]);
+    expect(refusal).toBe(refused.error);
+
+    // At the score it has by then.
+    const later = tables(['t1', [game('m1', 9, 10, 60_000)]]);
+    expect(gamesToOffer(later, again, refused, NOW).games[0].match.scoreA).toBe(
+      9
+    );
+  });
+
+  it('offers a game at the typed score as usual', () => {
+    const both = tables(
+      ['t1', [game('m1', 8, 10, 60_000)]],
+      ['t2', [game('m2', 10, 7, 60_000)]]
+    );
+    const { games, refusal } = gamesToOffer(both, typed, refused, NOW);
+    expect(games.map((g) => g.match.id)).toEqual(['m2']);
+    expect(refusal).toBeUndefined();
+  });
+
+  it('does not once the game no longer waits, or for another typed result', () => {
+    expect(gamesToOffer([], typed, refused, NOW)).toEqual({ games: [] });
+    // Other players or scores: its team 1 may have played at the other end.
+    const other = { ...typed, slots: { team1_player1: 'b' } };
+    expect(gamesToOffer(waits, other, refused, NOW)).toEqual({ games: [] });
   });
 });

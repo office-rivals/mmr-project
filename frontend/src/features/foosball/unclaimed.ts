@@ -94,15 +94,63 @@ export function gameAfterRefusal(
   offered: TypedResultGame,
   tables: TableWithUnclaimed[]
 ): TypedResultGame | null {
+  const now = stillWaiting(offered, tables);
+  return now &&
+    (now.match.scoreA !== offered.match.scoreA ||
+      now.match.scoreB !== offered.match.scoreB)
+    ? now
+    : null;
+}
+
+/** The game as the table has it now, while it still waits to be claimed. */
+function stillWaiting(
+  game: TypedResultGame,
+  tables: TableWithUnclaimed[]
+): TypedResultGame | null {
   for (const { table, unclaimed } of tables) {
-    const match = unclaimed.find((m) => m.id === offered.match.id);
-    if (match)
-      return match.scoreA === offered.match.scoreA &&
-        match.scoreB === offered.match.scoreB
-        ? null
-        : { ...offered, table, match };
+    const match = unclaimed.find((m) => m.id === game.match.id);
+    if (match) return { ...game, table, match };
   }
   return null;
+}
+
+/** A typed result's claim, refused because the table's score had changed. */
+export interface RefusedClaim<Input> {
+  input: Input;
+  /** The game it was offered again as (gameAfterRefusal). */
+  game: TypedResultGame;
+  /** Why, in the page's words. */
+  error: string;
+}
+
+/**
+ * What Submit offers for a typed result: the table games at its score. When
+ * there is none, the game an earlier claim of this result was refused for,
+ * for as long as it waits (`refusal` says why it is offered). Closing that
+ * offer and pressing Submit again must not rate the result beside the game.
+ *
+ * Only for the result as it was typed then: which end its team 1 played at
+ * was read from it.
+ */
+export function gamesToOffer<
+  Input extends { team1Score: number; team2Score: number },
+>(
+  tables: TableWithUnclaimed[],
+  input: Input,
+  refused: RefusedClaim<Input> | null,
+  now = Date.now()
+): { games: TypedResultGame[]; refusal?: string } {
+  const games = tableGamesMatching(
+    tables,
+    input.team1Score,
+    input.team2Score,
+    now
+  );
+  if (games.length > 0 || !refused) return { games };
+  const waiting =
+    JSON.stringify(refused.input) === JSON.stringify(input) &&
+    stillWaiting(refused.game, tables);
+  return waiting ? { games: [waiting], refusal: refused.error } : { games };
 }
 
 /**
