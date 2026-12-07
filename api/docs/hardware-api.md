@@ -332,7 +332,7 @@ and is null only when nothing was measured.
 | `busyHours` | TS2 7 × 24 (Mon first) average busy minutes per weekday-hour, 0–60 | games (and ≥ 4 weeks of data) | 30 |
 | `matchDurationS` | TS3 median first-to-last-goal time of games that reached the winning score; `low`/`high` = 25th/75th percentile | those games | 10 |
 | `utilisation`, `weeks[].utilisation` | TS4 busy share of the office hours | full weeks | 1 |
-| `claimRate`, `claimRateLinked`, `claimRateUnlinked` | TS5 submitted share of the games whose claim window has closed (admin) | those games | 20 |
+| `claimRate`, `claimRateLinked`, `claimRateUnlinked` | TS5 submitted share of the games whose claim window has closed (admin). Linked: the game holds an active match, or was rated through one (`table_matches.was_linked`) | those games | 20 |
 | `endBias` | TS6 share of goals credited to end A; `low`/`high` = 95 % Wilson interval (admin) | games | 30 |
 | `dataQuality` | TS7 per goal counter undo and fast-gap (< 3 s) rates, orphans, fragments and discarded per week, scorer picks on linked games (admin) | goals | 30 |
 

@@ -309,7 +309,7 @@ public class TableStatsService(ApiDbContext dbContext, IConfiguration configurat
             if (isGame && first >= window.From && first < window.To)
             {
                 games.Add(new Game(match, counted, window.LocalDate(first), match.Status == TableMatchStatus.Submitted,
-                    match.ActiveMatchId is not null, reached, match.EndedAt));
+                    match.ActiveMatchId is not null || match.WasLinked, reached, match.EndedAt));
             }
         }
 

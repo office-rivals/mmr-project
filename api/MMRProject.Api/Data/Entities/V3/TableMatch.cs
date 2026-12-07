@@ -62,6 +62,12 @@ public class TableMatch : TenantEntity
 
     public Guid? MatchId { get; set; }
 
+    /// <summary>
+    /// Rated through its linked active match. Rating deletes the active match, which nulls
+    /// <see cref="ActiveMatchId"/>; this is what still tells it from a claimed unlinked game.
+    /// </summary>
+    public bool WasLinked { get; set; }
+
     /// <summary>The member who pressed "New game" for it on the phone (save or discard); null otherwise.</summary>
     public Guid? EndedByMembershipId { get; set; }
 

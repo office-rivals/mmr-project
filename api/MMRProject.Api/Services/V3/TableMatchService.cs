@@ -1828,6 +1828,7 @@ public class TableMatchService(
         logger.LogInformation("Table match {TableMatchId} submitted as match {MatchId}", match.Id, response.Id);
         match.Status = TableMatchStatus.Submitted;
         match.MatchId = response.Id;
+        match.WasLinked = true;
         match.EndedAt ??= now;
         match.AutoSubmitAt = null;
         return response;

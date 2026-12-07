@@ -1627,6 +1627,21 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
     }
 
     [Fact]
+    public async Task TableStats_CountARatedLinkedGameAsLinked()
+    {
+        // Rating deletes the active match, and with it the game's link to it.
+        var (t, _, _) = await FinishLinkedMatchAsync();
+        await DueNowAsync();
+        Assert.Equal(1, await SubmitDueAsync());
+
+        AuthenticateAs("owner");
+        var stats = (await ReadJsonAsync<TableStatsResponse>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/tables/{t.TableId}/stats")))!;
+        Assert.Equal((1, 1.0, 0), (stats.ClaimRateLinked.N, stats.ClaimRateLinked.Value, stats.ClaimRateUnlinked.N));
+        Assert.Equal(10, stats.DataQuality.ScorerPickRate.N); // its ten goals
+    }
+
+    [Fact]
     public async Task TableStats_JudgeAGameByItsOwnLeaguesWinningScore()
     {
         var t = await SetupTableAsync();
