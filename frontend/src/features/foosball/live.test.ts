@@ -3,6 +3,7 @@ import {
   columns,
   deviceTroubleLines,
   lastGoalText,
+  linkRefusalText,
   liveChange,
   newGameVersion,
   statusLine,
@@ -171,4 +172,31 @@ it('lets New game through only for the game and score its dialog showed', () => 
     newGameVersion(shown, answer(8, match({ status: 'Finished' })))
   ).toBeNull();
   expect(newGameVersion(shown, answer(8, null))).toBeNull();
+});
+
+it("says in the page's words why a matchmade game can't be linked", () => {
+  // The API's texts (TableMatchService.LinkActiveMatchAsync).
+  expect(
+    linkRefusalText(
+      "This active match's game is finished and about to be submitted"
+    )
+  ).toBe('That game is over: its result is about to be saved.');
+  expect(
+    linkRefusalText('This active match was just linked to another table')
+  ).toBe('That game was just started at another table.');
+  expect(
+    linkRefusalText(
+      'This active match is already being played on another table'
+    )
+  ).toBe('That game is already being played at another table.');
+  expect(
+    linkRefusalText('The table is already playing another active match')
+  ).toBe('This table is already playing another matchmade game.');
+  expect(linkRefusalText('Active match not found')).toBe(
+    'That game is no longer waiting to be played.'
+  );
+  // Anything else keeps the API's own message.
+  expect(linkRefusalText('Failed to link the match')).toBe(
+    'Failed to link the match'
+  );
 });

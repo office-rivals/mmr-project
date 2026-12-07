@@ -27,6 +27,7 @@ import {
   deviceTroubleLines,
   endLabel,
   lastGoalText,
+  linkRefusalText,
   liveChange,
   nameOf,
   newGameVersion,
@@ -135,7 +136,7 @@ const linkFn = createServerFn({ method: 'POST' })
         err,
         'Failed to link the match'
       );
-      return failServerAction(status, { error: message });
+      return failServerAction(status, { error: linkRefusalText(message) });
     }
   });
 

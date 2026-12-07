@@ -130,6 +130,32 @@ export function newGameVersion(
     : null;
 }
 
+// The page calls it a matchmade game; the API, an active match.
+const LINK_REFUSALS: [RegExp, string][] = [
+  [
+    /already being played on another table/i,
+    'That game is already being played at another table.',
+  ],
+  [
+    /finished and about to be submitted/i,
+    'That game is over: its result is about to be saved.',
+  ],
+  [
+    /just linked to another table/i,
+    'That game was just started at another table.',
+  ],
+  [
+    /table is already playing another/i,
+    'This table is already playing another matchmade game.',
+  ],
+  [/active match not found/i, 'That game is no longer waiting to be played.'],
+];
+
+/** Why the API refused to link a matchmade game here, in the page's words. */
+export const linkRefusalText = (apiMessage: string) =>
+  LINK_REFUSALS.find(([pattern]) => pattern.test(apiMessage))?.[1] ??
+  apiMessage;
+
 export type LiveChange = { type: 'goal' | 'undo'; end: TableEnd };
 
 /** What changed between two answers: a goal (which end) or an undo. */
