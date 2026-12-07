@@ -168,15 +168,17 @@ export const linkFailure = (status: number, apiMessage: string) => ({
 });
 
 /** The live feed is over for good: no retry brings it back. */
-export type LiveEnd = { ended: 'not-found' | 'signed-out' };
+export type LiveEnd = { ended: 'not-found' | 'no-access' | 'signed-out' };
 
 /** The API status that ends the feed, or null for a failure that may pass. */
 export const liveEndFor = (status: number): LiveEnd | null =>
   status === 401
     ? { ended: 'signed-out' }
-    : status === 403 || status === 404
-      ? { ended: 'not-found' }
-      : null;
+    : status === 403
+      ? { ended: 'no-access' }
+      : status === 404
+        ? { ended: 'not-found' }
+        : null;
 
 export class LiveEnded extends Error {
   readonly reason: LiveEnd['ended'];
@@ -190,6 +192,8 @@ export class LiveEnded extends Error {
 
 export const LIVE_ENDED_TEXT: Record<LiveEnd['ended'], string> = {
   'not-found': 'This table is no longer here.',
+  // A 403: no longer a member. The table is still there, its list isn't theirs.
+  'no-access': 'You no longer have access to this table.',
   'signed-out': 'You’re signed out.',
 };
 

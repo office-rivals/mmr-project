@@ -223,6 +223,8 @@ it('reloads the matchmade games after a refusal, not after a failed request', ()
 
 it('ends the live feed on a definite answer, and only then', async () => {
   expect(liveEndFor(404)).toEqual({ ended: 'not-found' });
+  // No longer a member: the table is still there, so it isn't "gone".
+  expect(liveEndFor(403)).toEqual({ ended: 'no-access' });
   expect(liveEndFor(401)).toEqual({ ended: 'signed-out' });
   // The API is down or slow: worth asking again.
   expect(liveEndFor(500)).toBeNull();
