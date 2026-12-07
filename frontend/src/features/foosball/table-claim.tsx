@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { createServerFn } from '@tanstack/react-start';
 import { PageTitle } from '@/components/page-title';
@@ -7,6 +7,7 @@ import { failServerAction } from '@/lib/server/action-result';
 import { getApiErrorDetails } from '@/lib/server/apiError';
 import { requireApiClientV3 } from '@/lib/server/apiClientV3';
 import { ClaimForm, pickClaimMatch } from './claim-form';
+import { claimRefusalText, claimRequest } from './unclaimed';
 import type { ReactNode } from 'react';
 import type {
   LeaguePlayerResponse,
@@ -60,8 +61,9 @@ export const claimFn = createServerFn({ method: 'POST' })
     (input: {
       orgId: string;
       leagueId: string;
-      matchId: string;
-      request: ClaimTableMatchRequest;
+      /** The game as the claimer was shown it. */
+      match: Pick<TableMatchResponse, 'id' | 'scoreA' | 'scoreB'>;
+      teams: ClaimTableMatchRequest['teams'];
     }) => input
   )
   .handler(async ({ data }): Promise<{ error?: string }> => {
@@ -70,8 +72,8 @@ export const claimFn = createServerFn({ method: 'POST' })
       await foosballApi.claimMatch(
         data.orgId,
         data.leagueId,
-        data.matchId,
-        data.request
+        data.match.id,
+        claimRequest(data.match, data.teams)
       );
       return {};
     } catch (err) {
@@ -79,7 +81,7 @@ export const claimFn = createServerFn({ method: 'POST' })
         err,
         'Failed to save the match'
       );
-      return failServerAction(status, { error: message });
+      return failServerAction(status, { error: claimRefusalText(message) });
     }
   });
 
@@ -115,10 +117,22 @@ export function TableClaim({
 
   // Loaded once per visit: a refetch on focus could swap the game under a
   // half-filled form (the table's next game, when the link names no match).
-  const { data, isPending } = useQuery({
+  // The game on the form: a reload is of that one, also when the link named
+  // none and the table has finished another since.
+  const shown = useRef<string>(undefined);
+  const { data, isPending, refetch } = useQuery({
     queryKey: ['foosball-claim', tableId, matchId],
-    queryFn: () =>
-      loadTableClaimFn({ data: { orgId: league.orgId, tableId, matchId } }),
+    queryFn: async () => {
+      const loaded = await loadTableClaimFn({
+        data: {
+          orgId: league.orgId,
+          tableId,
+          matchId: matchId ?? shown.current,
+        },
+      });
+      shown.current = loaded.match?.id;
+      return loaded;
+    },
     retry: false,
     staleTime: Infinity,
     gcTime: 0,
@@ -130,13 +144,15 @@ export function TableClaim({
         data: {
           orgId: league.orgId,
           leagueId: league.leagueId,
-          matchId: data!.match!.id,
-          request,
+          match: data!.match!,
+          teams: request.teams,
         },
       }),
     onSuccess: async (result) => {
-      if (result.error) return setError(result.error);
-      await onSaved();
+      if (!result.error) return onSaved();
+      setError(result.error);
+      // Refused: show the game as it is now, e.g. the score that changed.
+      await refetch();
     },
     onError: () => setError('Failed to save the match'),
   });

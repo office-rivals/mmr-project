@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   TYPED_RESULT_WINDOW_MS,
+  claimRefusalText,
+  claimRequest,
   claimTeams,
   tableGamesMatching,
 } from './unclaimed';
@@ -81,5 +83,26 @@ describe('claimTeams', () => {
       { end: 'A', players: ['carol', 'dave'] },
       { end: 'B', players: ['alice', 'bob'] },
     ]);
+  });
+});
+
+describe('claimRequest', () => {
+  it('sends the score the claimer was shown', () => {
+    const teams = claimTeams([[], []], 'A');
+    expect(claimRequest(game('m1', 10, 7, 60_000), teams)).toEqual({
+      teams,
+      expectedScoreA: 10,
+      expectedScoreB: 7,
+    });
+  });
+
+  it("says in the page's words that the score changed", () => {
+    // The API's text (TableMatchService.ClaimMatchAsync).
+    expect(claimRefusalText('The score changed: check it and try again')).toBe(
+      'The score at the table changed. Check it and try again.'
+    );
+    expect(claimRefusalText('This match is too old to claim')).toBe(
+      'This match is too old to claim'
+    );
   });
 });

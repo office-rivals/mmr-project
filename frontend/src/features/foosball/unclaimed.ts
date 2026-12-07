@@ -1,6 +1,11 @@
 import { createServerFn } from '@tanstack/react-start';
 import { requireApiClientV3 } from '@/lib/server/apiClientV3';
-import type { TableEnd, TableMatchResponse, TableResponse } from './api';
+import type {
+  ClaimTableMatchRequest,
+  TableEnd,
+  TableMatchResponse,
+  TableResponse,
+} from './api';
 
 export interface TableWithUnclaimed {
   table: TableResponse;
@@ -86,3 +91,23 @@ export const claimTeams = <P>(
   { end: 'A', players: team1End === 'A' ? team1 : team2 },
   { end: 'B', players: team1End === 'A' ? team2 : team1 },
 ];
+
+/**
+ * The claim of a game as its claimer saw it. The score goes along, so the API
+ * refuses (409) to rate a result that changed after they looked: a late goal
+ * or an undo.
+ */
+export const claimRequest = (
+  shown: Pick<TableMatchResponse, 'scoreA' | 'scoreB'>,
+  teams: ClaimTableMatchRequest['teams']
+): ClaimTableMatchRequest => ({
+  teams,
+  expectedScoreA: shown.scoreA,
+  expectedScoreB: shown.scoreB,
+});
+
+/** Why the API refused a claim, in the page's words. */
+export const claimRefusalText = (apiMessage: string) =>
+  /score changed/i.test(apiMessage)
+    ? 'The score at the table changed. Check it and try again.'
+    : apiMessage;

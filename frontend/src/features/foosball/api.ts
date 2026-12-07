@@ -314,6 +314,9 @@ export interface MatchGoalsResponse {
 
 export interface ClaimTableMatchRequest {
   teams: { end: TableEnd; players: SubmitMatchPlayerRequest[] }[];
+  /** The score the claimer was shown: 409 when the game's is another now. */
+  expectedScoreA?: number;
+  expectedScoreB?: number;
 }
 
 const json = { 'Content-Type': 'application/json' };

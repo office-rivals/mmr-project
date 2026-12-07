@@ -352,8 +352,8 @@ function LeagueSubmitRoute({
         data: {
           orgId: league.orgId,
           leagueId: league.leagueId,
-          matchId: game.match.id,
-          request: { teams: claimTeams(teams, game.team1End) },
+          match: game.match,
+          teams: claimTeams(teams, game.team1End),
         },
       });
     },
