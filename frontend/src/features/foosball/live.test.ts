@@ -241,7 +241,9 @@ it('ends the live feed on a definite answer, and only then', async () => {
   ).rejects.toMatchObject({ name: 'LiveEnded', reason: 'not-found' });
   // Signed out: the auth guard answers the server function with a redirect.
   await expect(
-    pollLive(() => Promise.reject(redirect({ href: '/login' })), 0)
+    pollLive(() => Promise.reject(redirect({ href: '/login' })), {
+      confirmSignedOutAfterMs: 0,
+    })
   ).rejects.toBeInstanceOf(LiveEnded);
   // Anything else stays the failure it was, to be retried.
   const offline = new Error('Failed to fetch');
@@ -252,17 +254,25 @@ it('resumes the live feed when a signed-out answer does not hold', async () => {
   const signedOut = () => Promise.reject(redirect({ href: '/login' }));
   const answer = (version: number) =>
     ({ version, match: match() }) as LiveTableResponse;
+  // As the page asks: `last` is what the poll before ended on.
+  const key = ['foosball-live', 't1'];
+  const client = new QueryClient();
+  let asked = 0;
   const answers = (polls: (() => Promise<LiveTableResponse>)[]) => () =>
-    pollLive(() => polls.shift()!(), 0);
+    pollLive(() => (asked++, polls.shift()!()), {
+      last: client.getQueryState(key)?.error,
+      confirmSignedOutAfterMs: 0,
+    });
 
   // Once, e.g. the session cookie was being refreshed as the phone woke:
   // asked again, and the feed never ended.
   expect((await answers([signedOut, async () => answer(2)])()).version).toBe(2);
+  asked = 0;
 
   // Twice: the page says so, keeps asking slowly, and is back on an answer.
-  const observer = new QueryObserver(new QueryClient(), {
-    queryKey: ['foosball-live', 't1'],
-    queryFn: answers([signedOut, signedOut, async () => answer(3)]),
+  const observer = new QueryObserver(client, {
+    queryKey: key,
+    queryFn: answers([signedOut, signedOut, signedOut, async () => answer(3)]),
     initialData: answer(1),
     // Only the refetches below ask.
     staleTime: Infinity,
@@ -273,6 +283,13 @@ it('resumes the live feed when a signed-out answer does not hold', async () => {
   const ended = observer.getCurrentResult().error;
   expect(ended).toMatchObject({ name: 'LiveEnded', reason: 'signed-out' });
   expect(liveInterval(ended)).toBe(10_000);
+  expect(asked).toBe(2);
+
+  // Each slow poll is one request: what the page already says isn't
+  // confirmed again.
+  await observer.refetch();
+  expect(asked).toBe(3);
+  expect(liveInterval(observer.getCurrentResult().error)).toBe(10_000);
 
   await observer.refetch();
   const resumed = observer.getCurrentResult();

@@ -299,14 +299,18 @@ function TablePage() {
   const liveQuery = useQuery({
     queryKey: liveKey(tableId),
     queryFn: () =>
-      pollLive(() =>
-        liveFn({
-          data: {
-            ...ids,
-            since: queryClient.getQueryData<LiveTableResponse>(liveKey(tableId))
-              ?.version,
-          },
-        })
+      pollLive(
+        () =>
+          liveFn({
+            data: {
+              ...ids,
+              since: queryClient.getQueryData<LiveTableResponse>(
+                liveKey(tableId)
+              )?.version,
+            },
+          }),
+        // A fetch keeps the error of the one before it.
+        { last: queryClient.getQueryState(liveKey(tableId))?.error }
       ),
     initialData: data.live,
     refetchInterval: (query) => liveInterval(query.state.error),

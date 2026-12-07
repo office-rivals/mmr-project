@@ -193,6 +193,9 @@ export class LiveEnded extends Error {
   }
 }
 
+const isSignedOut = (error: unknown) =>
+  error instanceof LiveEnded && error.reason === 'signed-out';
+
 export const LIVE_ENDED_TEXT: Record<LiveEnd['ended'], string> = {
   'not-found': 'This table is no longer here.',
   // A 403: no longer a member. The table is still there, its list isn't theirs.
@@ -208,11 +211,16 @@ export const LIVE_ENDED_TEXT: Record<LiveEnd['ended'], string> = {
  * One signed-out answer is not the end. The session cookie is short-lived
  * and refreshed by the page: a poll sent as a phone wakes can carry the old
  * one and be read as signed out while the user is not. So it is asked once
- * more, a little later, before the page says so.
+ * more, a little later, before the page says so. Not when the page already
+ * says so (`last`, what the poll before this one ended on): then one answer
+ * is enough to stay there.
  */
 export async function pollLive(
   poll: () => Promise<LiveTableResponse | LiveEnd>,
-  confirmSignedOutAfterMs = 3000
+  {
+    last,
+    confirmSignedOutAfterMs = 3000,
+  }: { last?: unknown; confirmSignedOutAfterMs?: number } = {}
 ): Promise<LiveTableResponse> {
   const ask = () =>
     poll().catch((error): LiveEnd => {
@@ -222,7 +230,11 @@ export async function pollLive(
       throw error;
     });
   let answer = await ask();
-  if ('ended' in answer && answer.ended === 'signed-out') {
+  if (
+    'ended' in answer &&
+    answer.ended === 'signed-out' &&
+    !isSignedOut(last)
+  ) {
     await new Promise((done) => setTimeout(done, confirmSignedOutAfterMs));
     answer = await ask();
   }
@@ -237,11 +249,7 @@ export async function pollLive(
  * refreshed, or is back, resumes the feed without a reload.
  */
 export const liveInterval = (error: unknown): number | false =>
-  !(error instanceof LiveEnded)
-    ? 1000
-    : error.reason === 'signed-out'
-      ? 10_000
-      : false;
+  !(error instanceof LiveEnded) ? 1000 : isSignedOut(error) ? 10_000 : false;
 
 export type LiveChange = { type: 'goal' | 'undo'; end: TableEnd };
 
