@@ -16,6 +16,7 @@ import {
 } from '@/features/foosball/unclaimed-banner';
 import {
   claimTeams,
+  gameAfterRefusal,
   tableGamesMatching,
   unclaimedQuery,
 } from '@/features/foosball/unclaimed';
@@ -285,6 +286,8 @@ function LeagueSubmitRoute({
   const [offer, setOffer] = useState<{
     input: SubmitMatchInput;
     games: TypedResultGame[];
+    /** Offered again after a claim refused for the table's changed score. */
+    scoreChanged?: boolean;
   } | null>(null);
 
   const saved = async () => {
@@ -348,7 +351,7 @@ function LeagueSubmitRoute({
     }) => {
       const teams = resolveTeams(input);
       if ('error' in teams) return teams;
-      return claimFn({
+      const result = await claimFn({
         data: {
           orgId: league.orgId,
           leagueId: league.leagueId,
@@ -356,10 +359,27 @@ function LeagueSubmitRoute({
           teams: claimTeams(teams, game.team1End),
         },
       });
+      if (!result.error) return result;
+      // Refused: has the table's score changed? Asked anew, not joined to a
+      // request from before the refusal. Also refreshes the banner.
+      const unclaimed = unclaimedQuery(league.orgId, league.leagueId);
+      await queryClient.cancelQueries({ queryKey: unclaimed.queryKey });
+      const tables = await queryClient
+        .fetchQuery({ ...unclaimed, staleTime: 0 })
+        .catch(() => []);
+      return { ...result, changed: gameAfterRefusal(game, tables) };
     },
-    onSuccess: async (result) => {
-      if (result.error) return failed(result.error);
-      await saved();
+    onSuccess: async (result, { input }) => {
+      if (!result.error) return saved();
+      // Offer the game again at its new score, instead of a form whose next
+      // Submit would rate the typed result beside the table's game.
+      if ('changed' in result && result.changed)
+        return setOffer({
+          input,
+          games: [result.changed],
+          scoreChanged: true,
+        });
+      failed(result.error);
     },
     onError: () => failed('Failed to save the match'),
   });
@@ -405,6 +425,7 @@ function LeagueSubmitRoute({
       {offer && !submitting && (
         <LinkTableGameDialog
           games={offer.games}
+          scoreChanged={offer.scoreChanged}
           onLink={(game) => linkGame.mutate({ input: offer.input, game })}
           onDecline={() =>
             submitMatch.mutate({ input: offer.input, asTyped: true })

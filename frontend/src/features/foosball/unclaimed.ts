@@ -81,6 +81,31 @@ export function tableGamesMatching(
 }
 
 /**
+ * The game of a refused typed-result claim as the table has it now, when its
+ * score is no longer the one that was offered. Submit then offers it again,
+ * with that score: left alone, the next Submit would find no game with the
+ * typed score and rate it as a plain match, with the table's game still
+ * waiting to be claimed (the same game, rated twice).
+ *
+ * Null when the game is no longer waiting, or was refused at the same score.
+ * The ends are the same game's, so team 1's stays.
+ */
+export function gameAfterRefusal(
+  offered: TypedResultGame,
+  tables: TableWithUnclaimed[]
+): TypedResultGame | null {
+  for (const { table, unclaimed } of tables) {
+    const match = unclaimed.find((m) => m.id === offered.match.id);
+    if (match)
+      return match.scoreA === offered.match.scoreA &&
+        match.scoreB === offered.match.scoreB
+        ? null
+        : { ...offered, table, match };
+  }
+  return null;
+}
+
+/**
  * A typed result as a claim: each typed team at the end it played at. The
  * table's score per end decides who won, so swapping them rates the losers.
  */

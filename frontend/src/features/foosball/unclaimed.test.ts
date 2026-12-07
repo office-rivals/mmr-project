@@ -4,6 +4,7 @@ import {
   claimRefusalText,
   claimRequest,
   claimTeams,
+  gameAfterRefusal,
   tableGamesMatching,
 } from './unclaimed';
 import type { TableMatchResponse, TableResponse } from './api';
@@ -104,5 +105,40 @@ describe('claimRequest', () => {
     expect(claimRefusalText('This match is too old to claim')).toBe(
       'This match is too old to claim'
     );
+  });
+});
+
+describe('gameAfterRefusal', () => {
+  // The typed 10–7 was offered as m1; the claim was refused.
+  const [offered] = tableGamesMatching(
+    tables(['t1', [game('m1', 7, 10, 60_000)]]),
+    10,
+    7,
+    NOW
+  );
+
+  it('offers the game again at the score the table has now', () => {
+    // A late goal: 7–10 became 8–10. No game has the typed score any more.
+    const now = tables(
+      ['t2', [game('m2', 3, 10, 60_000)]],
+      ['t1', [game('m1', 8, 10, 60_000)]]
+    );
+    expect(tableGamesMatching(now, 10, 7, NOW)).toEqual([]);
+    expect(gameAfterRefusal(offered, now)).toMatchObject({
+      table: { id: 't1' },
+      match: { id: 'm1', scoreA: 8, scoreB: 10 },
+      // The same game: the typed team 1 still played at end B.
+      team1End: 'B',
+    });
+  });
+
+  it('does not when the score is the same, or the game no longer waits', () => {
+    expect(
+      gameAfterRefusal(offered, tables(['t1', [game('m1', 7, 10, 60_000)]]))
+    ).toBeNull();
+    expect(
+      gameAfterRefusal(offered, tables(['t1', [game('m2', 8, 10, 60_000)]]))
+    ).toBeNull();
+    expect(gameAfterRefusal(offered, [])).toBeNull();
   });
 });

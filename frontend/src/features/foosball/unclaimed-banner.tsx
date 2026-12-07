@@ -83,11 +83,14 @@ export function UnclaimedMatchesBanner({
  */
 export function LinkTableGameDialog({
   games,
+  scoreChanged = false,
   onLink,
   onDecline,
   onClose,
 }: {
   games: TypedResultGame[];
+  /** The one game, offered again: its score changed under the first offer. */
+  scoreChanged?: boolean;
   onLink: (game: TypedResultGame) => void;
   onDecline: () => void;
   onClose: () => void;
@@ -112,7 +115,14 @@ export function LinkTableGameDialog({
               : 'Was this one of these table games?'}
           </DialogTitle>
           <DialogDescription>
-            {games.length === 1 ? (
+            {scoreChanged ? (
+              <>
+                The score at the table changed: the goal counters now have{' '}
+                {only.table.endLabelA} {only.match.scoreA}–{only.match.scoreB}{' '}
+                {only.table.endLabelB}. Linking saves that score, not the one
+                you typed.
+              </>
+            ) : games.length === 1 ? (
               <>
                 The goal counters recorded {only.table.endLabelA}{' '}
                 {only.match.scoreA}–{only.match.scoreB} {only.table.endLabelB}{' '}
