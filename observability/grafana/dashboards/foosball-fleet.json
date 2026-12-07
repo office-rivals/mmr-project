@@ -566,12 +566,12 @@
           "id": "organize",
           "options": {
             "excludeByName": {
-              "Time": true
+              "Time": true,
+              "foosball_role": true
             },
             "renameByName": {
               "device_id": "Device",
               "foosball_table_id": "Table",
-              "foosball_role": "Role",
               "Value": "Battery"
             }
           }
