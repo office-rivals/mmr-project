@@ -92,17 +92,15 @@ Clerk identity.
 
 ## End-to-end tests (Playwright)
 
-Each frontend has its own e2e suite that drives Chromium against the full
-stack: `frontend/e2e/` for the frontend and `frontend-legacy/e2e/` for the
-legacy SvelteKit app. Both cover the leaderboard, profile, statistics, match submission
+The frontend's e2e suite in `frontend/e2e/` drives Chromium against the full
+stack. It covers the leaderboard, profile, statistics, match submission
 (including singles and winning scores), matchmaking, the player picker, header
 and layout, pull-to-refresh, settings, match flags and the admin area,
-including role checks. The steps below use the frontend's suite; the legacy
-suite works the same way from `frontend-legacy/`.
+including role checks.
 
 It is **not** part of the standard PR checks. Run it manually before each
 release, locally or via the `E2E` GitHub Actions workflow (`workflow_dispatch`
-only), which takes a `frontend` or `frontend-legacy` target.
+only).
 
 ### One-time setup
 

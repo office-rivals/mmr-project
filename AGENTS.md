@@ -86,7 +86,6 @@ Postgres resource in the Aspire dashboard.
 - `frontend/` is React 19 on TanStack Start, served by `server.mjs` in production; see its [README](frontend/README.md) and [AGENTS.md](frontend/AGENTS.md).
 - Interactive controls come from `src/components/ui` (shadcn on Base UI).
 - Typed v3 API client lives in `src/api-v3` (hand-maintained — see its header note).
-- `frontend-legacy/` is the replaced SvelteKit app: not deployed, security and critical fixes only.
 
 ### API
 
@@ -143,21 +142,19 @@ dotnet user-secrets set "Authorization:Issuer" "<clerk_issuer_url>"
 - **API**: Bruno collection in `api-collection/`.
 - **MMR API**: Go tests in `mmr-api/test/` (packages: api, custom, mmr, openskill).
 - **Frontend**: Vitest.
-- **End-to-end**: Playwright, one suite per app, driving Chromium against the
-  full stack: `frontend/e2e/` ([README](frontend/e2e/README.md)), which adds
-  regression and production suites, and `frontend-legacy/e2e/`
-  ([README](frontend-legacy/e2e/README.md)).
+- **End-to-end**: Playwright, driving Chromium against the full stack:
+  `frontend/e2e/` ([README](frontend/e2e/README.md)), plus regression and
+  production suites.
 
 ### Run e2e before shipping a frontend change
 
 `e2e.yml` is `workflow_dispatch` only — it does **not** run on pull requests.
 `test-ui.yml` covers type checks, Vitest and a container build, so an entirely
 green PR still says nothing about whether the app works. Verify any change under
-`frontend/src/` or `frontend-legacy/src/` locally with that app's own suite:
+`frontend/src/` locally with the e2e suite:
 
 ```bash
 cd frontend && npm run e2e          # boots Postgres, both APIs and Vite on its own ports
-cd frontend-legacy && npm run e2e   # the same for the legacy app
 ```
 
 - **Compare against the merge base.** Run the suite on `main` too, so a failure
@@ -173,8 +170,8 @@ cd frontend-legacy && npm run e2e   # the same for the legacy app
   slot is `autofocus`). Use `pressSequentially()` when a component keys off
   those events.
 
-From a worktree: copy the gitignored `.env` and `.env.e2e` of the app under test
-(`frontend/` or `frontend-legacy/`) and `mmr-api/.env` from your main checkout,
+From a worktree: copy the gitignored `frontend/.env`, `frontend/.env.e2e` and
+`mmr-api/.env` from your main checkout,
 and use a real `npm ci` — a symlinked `node_modules` resolves outside the
 worktree root, Vite's `server.fs.allow` blocks the client entry, and the app
 never hydrates. To run beside another e2e run, override `E2E_DB_NAME`,
