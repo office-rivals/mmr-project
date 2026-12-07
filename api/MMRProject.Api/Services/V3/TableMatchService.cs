@@ -108,6 +108,11 @@ public class TableMatchService(
     // marks a goal as queued from an earlier game when it is this much older than where receipt puts it.
     private static readonly TimeSpan OccurredAtTolerance = TimeSpan.FromSeconds(60);
 
+    // A queued goal that fits no game still starts one when it is younger than this and no game is on: a
+    // game's first goal, held up by a Wi-Fi drop or an API restart at kick-off (the counter's retry backoff
+    // alone passes the tolerance above). Older than this, nobody is playing that game any more.
+    private static readonly TimeSpan LateFirstGoalWindow = TimeSpan.FromMinutes(15);
+
     // A goal counter reports "sleep" after idle_timeout_s without goals or movement. Only close a match
     // on it when the server saw no activity recently either (the other devices may still be busy).
     private static readonly TimeSpan SleepCloseGuard = TimeSpan.FromMinutes(2);
@@ -276,7 +281,8 @@ public class TableMatchService(
     /// <summary>
     /// Puts an accepted goal in a match; never drops it. By receipt it belongs to the live match (or opens
     /// one). Only when occurred_at says it is clearly older (queued while offline) does it go to the
-    /// earlier claimable match it happened in; if none fits it is kept as an orphan.
+    /// earlier claimable match it happened in. If none fits and no match is live, a goal only minutes old
+    /// opens the next match, begun when it was scored; any other is kept as an orphan.
     /// </summary>
     /// <returns>Whether a match changed.</returns>
     private async Task<bool> ApplyGoalAsync(FoosballTable table, TableEnd goalEnd, TableGoal goal, DateTimeOffset now)
@@ -286,19 +292,34 @@ public class TableMatchService(
         bool ClearlyBefore(DateTimeOffset time) => goal.OccurredAt < time - OccurredAtTolerance;
 
         var current = await CurrentMatchAsync(table.Id);
-        TableMatch? match;
+        TableMatch? match = null;
+        DateTimeOffset? startAt = null;
         if (current?.Status == TableMatchStatus.Live)
         {
             match = ClearlyBefore(current.StartedAt) ? await EarlierMatchAsync(table.Id, goal.OccurredAt!.Value, now) : current;
         }
-        else if (ClearlyBefore(now))
+        else if (!ClearlyBefore(now))
         {
-            match = await EarlierMatchAsync(table.Id, goal.OccurredAt!.Value, now);
+            startAt = now;
         }
         else
         {
+            var occurredAt = goal.OccurredAt!.Value;
+            match = await EarlierMatchAsync(table.Id, occurredAt, now);
+            // Only a goal scored after every match on the table had ended. An earlier one is a rated or
+            // discarded game's own, or from before the board was cleared, and the match it started would
+            // not be the table's newest.
+            if (match is null && occurredAt > now - LateFirstGoalWindow &&
+                !await dbContext.TableMatches.AnyAsync(m => m.TableId == table.Id && m.EndedAt >= occurredAt))
+            {
+                startAt = occurredAt;
+            }
+        }
+
+        if (startAt is { } at)
+        {
             await ReleaseAbandonedAsync(current);
-            match = StartMatch(table, now);
+            match = StartMatch(table, at);
         }
 
         if (match is null)
@@ -336,14 +357,22 @@ public class TableMatchService(
         return true;
     }
 
-    /// <summary>The newest claimable (finished, unsubmitted) match on the table that was on at <paramref name="occurredAt"/>.</summary>
+    /// <summary>
+    /// The newest claimable (finished, unsubmitted) match on the table that was on at <paramref name="occurredAt"/>.
+    /// A game the players ended (a win, or New game) takes nothing scored after that moment: it is the next
+    /// game's. One that idled out ended at no moment anyone chose, so its end has the tolerance its start has.
+    /// </summary>
     private Task<TableMatch?> EarlierMatchAsync(Guid tableId, DateTimeOffset occurredAt, DateTimeOffset now)
     {
         var claimableSince = now - ClaimWindow;
         return dbContext.TableMatches
             .Include(m => m.Goals.Where(g => g.UndoneAt == null))
             .Where(m => m.TableId == tableId && m.Status == TableMatchStatus.Finished && m.EndedAt >= claimableSince)
-            .Where(m => m.StartedAt - OccurredAtTolerance <= occurredAt && occurredAt <= m.EndedAt + OccurredAtTolerance)
+            // ponytail: how a game ended is read from its timestamps. A win and New game end it at its last
+            // activity; CloseIdleAsync ends it later. A column, if another ending has to be told apart.
+            .Where(m => m.StartedAt - OccurredAtTolerance <= occurredAt &&
+                        (occurredAt <= m.EndedAt ||
+                         m.EndedAt > m.LastActivityAt && occurredAt <= m.EndedAt + OccurredAtTolerance))
             .OrderByDescending(m => m.StartedAt)
             .FirstOrDefaultAsync();
     }
@@ -617,6 +646,8 @@ public class TableMatchService(
             if (save)
             {
                 match.Status = TableMatchStatus.Finished;
+                // Ended by the players, not by idling (EarlierMatchAsync tells the two apart by this).
+                match.LastActivityAt = now;
                 return true;
             }
 
@@ -1365,6 +1396,13 @@ public class TableMatchService(
                 throw new InvalidArgumentException("This match is too old to claim");
             }
 
+            // Under the table lock: no goal, undo or queued goal can change the score between this and the rating.
+            if (request.ExpectedScoreA is { } expectedA && expectedA != match.ScoreA ||
+                request.ExpectedScoreB is { } expectedB && expectedB != match.ScoreB)
+            {
+                throw new ConflictException("The score changed: check it and try again");
+            }
+
             match.EndedAt ??= now;
             match.Status = TableMatchStatus.Finished;
 
@@ -1828,6 +1866,7 @@ public class TableMatchService(
         logger.LogInformation("Table match {TableMatchId} submitted as match {MatchId}", match.Id, response.Id);
         match.Status = TableMatchStatus.Submitted;
         match.MatchId = response.Id;
+        match.WasLinked = true;
         match.EndedAt ??= now;
         match.AutoSubmitAt = null;
         return response;

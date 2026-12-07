@@ -535,6 +535,7 @@ public class V3MatchMakingService(
         {
             played.Status = TableMatchStatus.Submitted;
             played.MatchId = ratedMatchId;
+            played.WasLinked = true;
             played.EndedAt ??= DateTimeOffset.UtcNow;
         }
     }

@@ -101,6 +101,7 @@ public partial class ApiDbContext
             entity.Property(e => e.AutoSubmitAt).HasColumnName("auto_submit_at");
             entity.Property(e => e.EndedByMembershipId).HasColumnName("ended_by_membership_id");
             entity.Property(e => e.MatchId).HasColumnName("match_id");
+            entity.Property(e => e.WasLinked).HasColumnName("was_linked");
 
             entity.HasIndex(e => new { e.TableId, e.StartedAt }, "ix_table_matches_table_started");
             entity.HasIndex(e => new { e.OrganizationId, e.Status }, "ix_table_matches_org_status");

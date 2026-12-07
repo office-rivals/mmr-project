@@ -1573,6 +1573,10 @@ namespace MMRProject.Api.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("teams_mode");
 
+                    b.Property<bool>("WasLinked")
+                        .HasColumnType("boolean")
+                        .HasColumnName("was_linked");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ActiveMatchId");

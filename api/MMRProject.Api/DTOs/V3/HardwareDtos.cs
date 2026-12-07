@@ -291,6 +291,16 @@ public record ClaimTableMatchRequest
 {
     /// <summary>Required for unclaimed matches (one per end); ignored for linked matches.</summary>
     public List<ClaimTableMatchTeamRequest>? Teams { get; init; }
+
+    /// <summary>
+    /// The score the claimer was shown (<c>TableMatchResponse.scoreA</c>/<c>scoreB</c>). When given and the
+    /// game's score is no longer that (a goal, an undo, a queued goal that arrived late) → 409, so a claim
+    /// never rates a result nobody looked at.
+    /// </summary>
+    public int? ExpectedScoreA { get; init; }
+
+    /// <inheritdoc cref="ExpectedScoreA"/>
+    public int? ExpectedScoreB { get; init; }
 }
 
 public record ClaimTableMatchTeamRequest

@@ -81,13 +81,23 @@ The API serves the table hardware (goal counters and scoreboards) and the app sc
   2. The device's `occurred_at` (NTP, or null when not yet synced) is only used to spot a **queued**
      goal: one that is more than **60 s** older than where its receipt would put it, i.e. older than
      the live match's start, or older than now when no match is live. A queued goal goes to the
-     claimable finished match whose span (±60 s) contains it, and that match's score changes.
-  3. A goal that fits nowhere is kept as an **orphan**. That covers a queued goal that matches no
-     game, a goal from an unassigned device, and a goal tagged with another table (queued before its
+     claimable finished match that was on when it was scored, and that match's score changes. A
+     match is on from 60 s before its start. How long depends on how it ended:
+     - **The players ended it** (a win, or New game on the board or phone): until its end, exactly.
+       A goal scored after that is never this game's: it belongs to the next one.
+     - **It closed by idling** (the live-match timeout, or a counter's `sleep`): until 60 s after
+       its end.
+  3. A queued goal that fits no match **starts the next one** when no match is live, it is younger
+     than **15 min**, and no match on the table ended after it was scored (so it isn't a rated or
+     discarded game's goal). The match starts at the goal's `occurred_at`. This is a game's first
+     goal that got through late: the counter's retry backoff alone is 75 s.
+  4. A goal that still fits nowhere is kept as an **orphan**. That covers a queued goal that is
+     15 min old or more, or that matches no game while another one is live, a goal from an
+     unassigned device, and a goal tagged with another table (queued before its
      counter was moved; listed under the table it names). Each orphan is
      logged as a warning (`Orphan goal ...`, exported as an OTel log record) and listed under
      `GET /admin/orphan-goals`.
-  4. A goal counts at the goal its event names (`goal`, `A`/`B` as configured when it was counted),
+  5. A goal counts at the goal its event names (`goal`, `A`/`B` as configured when it was counted),
      so one queued before its counter was moved to the table's other end still scores for the right
      team. Without one, the counter's current end is used.
 - **Scoreboard orientation**: a reader faces the board, so they look towards its end. Players keep
@@ -272,7 +282,7 @@ access (league player, or moderator and up), **Mod** = Moderator or Owner, **Own
 | GET | `/tables/{tableId}/stats?from=&to=&tz=` | Member | → `TableStatsResponse` (see Occupancy and stats) |
 | GET | `/tables/stats?from=&to=&tz=` | Member | → `TablesStatsOverviewResponse`: every table's headline numbers |
 | GET | `/table-matches?tableId=` | Member | → `TableMatchResponse[]`: claimable matches (finished, unsubmitted, unlinked, within the claim window), newest first. `tableId` is optional. |
-| POST | `/leagues/{leagueId}/table-matches/{tableMatchId}/claim` | League | `ClaimTableMatchRequest` → `MatchResponse` (the new match, `source: "Table"`). 400 when `leagueId` isn't the table's league. |
+| POST | `/leagues/{leagueId}/table-matches/{tableMatchId}/claim` | League | `ClaimTableMatchRequest` → `MatchResponse` (the new match, `source: "Table"`). 400 when `leagueId` isn't the table's league. Send the score the claimer was shown as `expectedScoreA`/`expectedScoreB` (optional, each checked when given): 409 when the game's score is no longer that (a goal, an undo, or a queued goal that arrived late), and nothing is rated; show the new score and ask again. |
 | POST | `/leagues/{leagueId}/active-matches/{activeMatchId}/link-table` | League | `LinkTableRequest` → `LiveTableResponse`. 400 when the table plays in another league. One open game holds an active match: a finished game that had it (on any table) gives it up and stays claimable as an unlinked one. 409 when it is live on another table, or its finished game is waiting for the auto-submit. |
 
 **Claim**: you can claim a `Live` or `Finished` match. A live one is finished first.
@@ -332,7 +342,7 @@ and is null only when nothing was measured.
 | `busyHours` | TS2 7 × 24 (Mon first) average busy minutes per weekday-hour, 0–60 | games (and ≥ 4 weeks of data) | 30 |
 | `matchDurationS` | TS3 median first-to-last-goal time of games that reached the winning score; `low`/`high` = 25th/75th percentile | those games | 10 |
 | `utilisation`, `weeks[].utilisation` | TS4 busy share of the office hours | full weeks | 1 |
-| `claimRate`, `claimRateLinked`, `claimRateUnlinked` | TS5 submitted share of the games whose claim window has closed (admin) | those games | 20 |
+| `claimRate`, `claimRateLinked`, `claimRateUnlinked` | TS5 submitted share of the games whose claim window has closed (admin). Linked: the game holds an active match, or was rated through one (`table_matches.was_linked`) | those games | 20 |
 | `endBias` | TS6 share of goals credited to end A; `low`/`high` = 95 % Wilson interval (admin) | games | 30 |
 | `dataQuality` | TS7 per goal counter undo and fast-gap (< 3 s) rates, orphans, fragments and discarded per week, scorer picks on linked games (admin) | goals | 30 |
 
@@ -457,7 +467,8 @@ TableMatchResponse   { id, tableId, status: TableMatchStatus, startedAt, endedAt
 PreviousTableMatchResponse { id, matchId, leagueId, playersA: TablePlayerResponse[], playersB: TablePlayerResponse[] }
 TablePlayerResponse  { leaguePlayerId, displayName?, username?, color?: 0..5, colorHex?: '#rrggbb' }  // colour: scanned-in players
 
-ClaimTableMatchRequest { teams?: { end: TableEnd, players: SubmitMatchPlayerRequest[] }[] }
+ClaimTableMatchRequest { teams?: { end: TableEnd, players: SubmitMatchPlayerRequest[] }[],
+                         expectedScoreA?: number, expectedScoreB?: number }
 LinkTableRequest       { tableId, teamIndexAtEndA?: 0 | 1 }   // which active-match team plays at end A
 
 OrphanGoalResponse   { id, eventId, deviceId, tableId?, end?: TableEnd /* team it would have counted for */,
