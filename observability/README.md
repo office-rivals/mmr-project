@@ -18,7 +18,7 @@ this stack.
 | `grafana/dashboards/*.json` | **Foosball — fleet** and **Foosball — device** (folder *Foosball*) |
 | `grafana/provisioning/dashboards/foosball.yaml` | Loads the dashboards above |
 | `grafana/provisioning/alerting/foosball.yaml` | Alert rules plus a placeholder contact point |
-| `screenshots/` | The dashboards and alerts with data from the digital twin (`device-beam.png`: synthetic beam data) |
+| `screenshots/` | The dashboards and alerts with data from the digital twin: `play` on five tables, its `drawer_light` scenario on three days running (`device-beam.png`), and one more table with the reset reason of six reports changed to `panic` (`device-crash.png`: the twin can't crash) |
 
 ## Run it
 
