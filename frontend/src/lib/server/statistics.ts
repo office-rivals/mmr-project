@@ -2,6 +2,7 @@ import { getRequest } from '@tanstack/react-start/server';
 import { requireApiClientV3 } from '@/lib/server/apiClientV3';
 import { HttpError } from '@/lib/http-error';
 import { selectCurrentSeason } from '@/lib/util/season';
+import { chartedPlayers } from '@/lib/player-stats';
 import type { SeasonResponse, TimeDistributionEntry } from '@/api-v3/models';
 
 export interface StatisticsPoint {
@@ -25,7 +26,8 @@ export interface StatisticsData {
  * 500, while everything after it is funnelled into 500 `Failed to load
  * statistics`. The time-distribution call self-catches to an empty result, and
  * each of the (up to 10) per-player rating-history calls self-catches to
- * `null` — a failing player is silently dropped from the chart.
+ * `null` — a failing player is silently dropped from the chart. Only ranked
+ * players are charted: the API returns no history for a player in placement.
  */
 export interface StatisticsInput {
   orgId: string;
@@ -51,9 +53,9 @@ export async function loadStatistics(
         .catch(() => ({ entries: [] as TimeDistributionEntry[] })),
     ]);
 
-    // Deliberate N+1: one rating-history call per top-10 leaderboard entry.
+    // Deliberate N+1: one rating-history call per top-10 ranked entry.
     const playerHistories = await Promise.all(
-      (leaderboard.entries ?? []).slice(0, 10).map(async (entry) => {
+      chartedPlayers(leaderboard.entries ?? []).map(async (entry) => {
         try {
           const history = await apiClientV3.ratingHistoryApi.getPlayerHistory(
             orgId,
