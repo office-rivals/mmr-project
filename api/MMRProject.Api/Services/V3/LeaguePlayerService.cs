@@ -68,8 +68,7 @@ public class LeaguePlayerService(
         await dbContext.SaveChangesAsync();
         await transaction.CommitAsync();
 
-        var view = await placement.LoadAsync(orgId, leagueId, [leaguePlayer.Id]);
-        return MapToResponse(leaguePlayer, membership, view);
+        return MapToResponse(leaguePlayer, membership, placement.ForNewPlayer());
     }
 
     public async Task<List<LeaguePlayerResponse>> GetLeaguePlayersAsync(Guid orgId, Guid leagueId)

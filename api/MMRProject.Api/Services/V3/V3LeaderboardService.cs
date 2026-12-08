@@ -24,7 +24,10 @@ public class V3LeaderboardService(ApiDbContext dbContext, IPlacementService plac
             .Where(lp => lp.OrganizationId == orgId && lp.LeagueId == leagueId)
             .ToListAsync();
 
-        var view = await placement.LoadAsync(orgId, leagueId);
+        // A season's stats already count each player's matches in that season.
+        var view = seasonId.HasValue
+            ? placement.ForSeason(seasonId.Value, stats.ToDictionary(s => s.Key, s => s.Value.Wins + s.Value.Losses))
+            : await placement.LoadAsync(orgId, leagueId);
 
         var entries = leaguePlayers
             .Select(lp =>

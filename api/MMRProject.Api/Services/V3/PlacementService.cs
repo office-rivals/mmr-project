@@ -15,6 +15,16 @@ public interface IPlacementService
     /// <paramref name="playerIds"/> narrows it when the response is about a few players; null loads the whole league.
     /// </summary>
     Task<PlacementView> LoadAsync(Guid orgId, Guid leagueId, IReadOnlyCollection<Guid>? playerIds = null);
+
+    /// <summary>
+    /// For a response about one season when the caller has already counted each player's matches in it, so no
+    /// query runs. The view answers <see cref="PlacementView.ShowsSeasonRating"/> for that season and hides every
+    /// other rating.
+    /// </summary>
+    PlacementView ForSeason(Guid seasonId, IReadOnlyDictionary<Guid, int> matchCountByPlayer);
+
+    /// <summary>For a player who has just joined and so has no match yet. No query runs.</summary>
+    PlacementView ForNewPlayer();
 }
 
 public class PlacementService(ApiDbContext dbContext) : IPlacementService
@@ -25,7 +35,7 @@ public class PlacementService(ApiDbContext dbContext) : IPlacementService
         Guid orgId, Guid leagueId, IReadOnlyCollection<Guid>? playerIds = null)
     {
         if (playerIds is { Count: 0 })
-            return new PlacementView([]);
+            return new PlacementView([], []);
 
         var query = dbContext.MatchTeamPlayers
             .AsNoTracking()
@@ -35,26 +45,34 @@ public class PlacementService(ApiDbContext dbContext) : IPlacementService
 
         var counts = await query
             .GroupBy(p => new { p.LeaguePlayerId, p.MatchTeam.Match.SeasonId, p.MatchTeam.Match.Season.StartsAt })
-            .Select(g => new PlacementView.SeasonCount(g.Key.LeaguePlayerId, g.Key.SeasonId, g.Key.StartsAt, g.Count()))
+            .Select(g => new SeasonCount(g.Key.LeaguePlayerId, g.Key.SeasonId, g.Key.StartsAt, g.Count()))
             .ToListAsync();
 
-        return new PlacementView(counts);
+        return new PlacementView(
+            counts.ToDictionary(c => (c.LeaguePlayerId, c.SeasonId), c => c.Count),
+            counts
+                .GroupBy(c => c.LeaguePlayerId)
+                .ToDictionary(g => g.Key, g => g.MaxBy(c => c.StartsAt)!.SeasonId));
     }
+
+    public PlacementView ForSeason(Guid seasonId, IReadOnlyDictionary<Guid, int> matchCountByPlayer) =>
+        new(matchCountByPlayer.ToDictionary(c => (c.Key, seasonId), c => c.Value), []);
+
+    public PlacementView ForNewPlayer() => new([], []);
+
+    private sealed record SeasonCount(Guid LeaguePlayerId, Guid SeasonId, DateTimeOffset StartsAt, int Count);
 }
 
 public sealed class PlacementView
 {
-    internal sealed record SeasonCount(Guid LeaguePlayerId, Guid SeasonId, DateTimeOffset StartsAt, int Count);
-
     private readonly Dictionary<(Guid LeaguePlayerId, Guid SeasonId), int> _counts;
     private readonly Dictionary<Guid, Guid> _latestSeasonByPlayer;
 
-    internal PlacementView(IReadOnlyCollection<SeasonCount> counts)
+    internal PlacementView(
+        Dictionary<(Guid LeaguePlayerId, Guid SeasonId), int> counts, Dictionary<Guid, Guid> latestSeasonByPlayer)
     {
-        _counts = counts.ToDictionary(c => (c.LeaguePlayerId, c.SeasonId), c => c.Count);
-        _latestSeasonByPlayer = counts
-            .GroupBy(c => c.LeaguePlayerId)
-            .ToDictionary(g => g.Key, g => g.MaxBy(c => c.StartsAt)!.SeasonId);
+        _counts = counts;
+        _latestSeasonByPlayer = latestSeasonByPlayer;
     }
 
     /// <summary>A number one match produced: a rating-history entry, a match's rating delta.</summary>

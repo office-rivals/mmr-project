@@ -455,14 +455,7 @@ public class V3MatchesService(
 
     public async Task<List<MatchResponse>> GetMatchesAsync(Guid orgId, Guid leagueId, Guid? seasonId, Guid? leaguePlayerId = null, int limit = 50, int offset = 0)
     {
-        var query = dbContext.Set<V3Match>()
-            .AsNoTracking()
-            .Include(m => m.Teams)
-                .ThenInclude(t => t.Players)
-                    .ThenInclude(p => p.LeaguePlayer)
-                        .ThenInclude(lp => lp.OrganizationMembership)
-                            .ThenInclude(om => om.User)
-            .Where(m => m.OrganizationId == orgId && m.LeagueId == leagueId);
+        var query = MatchesWithPlayers(orgId, leagueId);
 
         if (seasonId.HasValue)
             query = query.Where(m => m.SeasonId == seasonId.Value);
@@ -477,22 +470,7 @@ public class V3MatchesService(
             .Take(limit)
             .ToListAsync();
 
-        var matchIds = matches.Select(m => m.Id).ToList();
-        var ratingHistories = await dbContext.Set<RatingHistory>()
-            .Where(rh => matchIds.Contains(rh.MatchId))
-            .ToListAsync();
-
-        var ratingHistoryByMatch = ratingHistories
-            .GroupBy(rh => rh.MatchId)
-            .ToDictionary(g => g.Key, g => g.ToDictionary(rh => rh.LeaguePlayerId));
-
-        var playerIds = matches
-            .SelectMany(m => m.Teams.SelectMany(t => t.Players.Select(p => p.LeaguePlayerId)))
-            .Distinct()
-            .ToList();
-        var view = await placement.LoadAsync(orgId, leagueId, playerIds);
-
-        return matches.Select(m => MapToResponse(m, ratingHistoryByMatch.GetValueOrDefault(m.Id), view)).ToList();
+        return await MapToResponsesAsync(orgId, leagueId, matches);
     }
 
     public async Task<MatchResponse> GetMatchAsync(Guid orgId, Guid leagueId, Guid matchId)
@@ -531,10 +509,17 @@ public class V3MatchesService(
             .Select(m => (Guid?)m.Id)
             .FirstOrDefaultAsync();
 
+        List<Guid> neighbourIds = [.. new[] { beforeId, afterId }.OfType<Guid>()];
+        if (neighbourIds.Count == 0)
+            return new MatchNeighboursResponse();
+
+        var neighbours = await MapToResponsesAsync(orgId, leagueId,
+            await MatchesWithPlayers(orgId, leagueId).Where(m => neighbourIds.Contains(m.Id)).ToListAsync());
+
         return new MatchNeighboursResponse
         {
-            Before = beforeId is { } before ? await LoadAndMapMatch(orgId, leagueId, before) : null,
-            After = afterId is { } after ? await LoadAndMapMatch(orgId, leagueId, after) : null,
+            Before = neighbours.SingleOrDefault(m => m.Id == beforeId),
+            After = neighbours.SingleOrDefault(m => m.Id == afterId),
         };
     }
 
@@ -1076,29 +1061,48 @@ public class V3MatchesService(
 
     private async Task<MatchResponse> LoadAndMapMatch(Guid orgId, Guid leagueId, Guid matchId)
     {
-        // AsNoTracking so the graph comes purely from the query: a tracked read
-        // would let EF splice a caller's own just-replaced team entities back
-        // into Teams alongside the rows actually in the table.
-        var match = await dbContext.Set<V3Match>()
+        var match = await MatchesWithPlayers(orgId, leagueId).FirstOrDefaultAsync(m => m.Id == matchId)
+            ?? throw new NotFoundException("Match not found");
+
+        return (await MapToResponsesAsync(orgId, leagueId, [match])).Single();
+    }
+
+    // AsNoTracking so the graph comes purely from the query: a tracked read
+    // would let EF splice a caller's own just-replaced team entities back
+    // into Teams alongside the rows actually in the table.
+    private IQueryable<V3Match> MatchesWithPlayers(Guid orgId, Guid leagueId) =>
+        dbContext.Set<V3Match>()
             .AsNoTracking()
             .Include(m => m.Teams)
                 .ThenInclude(t => t.Players)
                     .ThenInclude(p => p.LeaguePlayer)
                         .ThenInclude(lp => lp.OrganizationMembership)
                             .ThenInclude(om => om.User)
-            .FirstOrDefaultAsync(m => m.OrganizationId == orgId && m.LeagueId == leagueId && m.Id == matchId);
+            .Where(m => m.OrganizationId == orgId && m.LeagueId == leagueId);
 
-        if (match == null)
-            throw new NotFoundException("Match not found");
+    /// <summary>
+    /// Loads the rating changes of <paramref name="matches"/> and maps them, with one placement view for every
+    /// player in them.
+    /// </summary>
+    private async Task<List<MatchResponse>> MapToResponsesAsync(Guid orgId, Guid leagueId, List<V3Match> matches)
+    {
+        if (matches.Count == 0)
+            return [];
 
-        var ratingHistories = await dbContext.Set<RatingHistory>()
-            .Where(rh => rh.MatchId == matchId)
-            .ToDictionaryAsync(rh => rh.LeaguePlayerId);
+        var matchIds = matches.Select(m => m.Id).ToList();
+        var ratingHistoryByMatch = (await dbContext.Set<RatingHistory>()
+                .Where(rh => matchIds.Contains(rh.MatchId))
+                .ToListAsync())
+            .GroupBy(rh => rh.MatchId)
+            .ToDictionary(g => g.Key, g => g.ToDictionary(rh => rh.LeaguePlayerId));
 
-        var playerIds = match.Teams.SelectMany(t => t.Players.Select(p => p.LeaguePlayerId)).Distinct().ToList();
+        var playerIds = matches
+            .SelectMany(m => m.Teams.SelectMany(t => t.Players.Select(p => p.LeaguePlayerId)))
+            .Distinct()
+            .ToList();
         var view = await placement.LoadAsync(orgId, leagueId, playerIds);
 
-        return MapToResponse(match, ratingHistories, view);
+        return matches.Select(m => MapToResponse(m, ratingHistoryByMatch.GetValueOrDefault(m.Id), view)).ToList();
     }
 
     private async Task CalculateAndApplyMmr(Guid orgId, V3Match match, List<LeaguePlayer> leaguePlayers)
