@@ -27,7 +27,7 @@ public partial class PlacementEndpointGuardTests(PostgresFixture postgres) : Int
 {
     private const string FixHint =
         "Add test values for it in PlacementEndpointGuardTests, and build every rating the endpoint returns " +
-        "through Placement (Services/V3/Placement.cs).";
+        "through IPlacementService (Services/V3/PlacementService.cs).";
 
     // The placing player's league-player row.
     private const long XMmr = 424299;
@@ -190,11 +190,11 @@ public partial class PlacementEndpointGuardTests(PostgresFixture postgres) : Int
 
         AuthenticateAs("p1");
         var seasonOne = await CreateSeason(org.Id, league.Id, DateTimeOffset.UtcNow.AddDays(-10));
-        await PlayMatchesAsync(org.Id, league.Id, placed, Placement.MatchCount);
+        await PlayMatchesAsync(org.Id, league.Id, placed, PlacementService.MatchCount);
         var seasonOneXMatches = await PlayWithXAsync(leaguePath, x.Id, placed, 3);
 
         var seasonTwo = await CreateSeason(org.Id, league.Id, DateTimeOffset.UtcNow);
-        await PlayMatchesAsync(org.Id, league.Id, placed, Placement.MatchCount);
+        await PlayMatchesAsync(org.Id, league.Id, placed, PlacementService.MatchCount);
         var seasonTwoXMatches = await PlayWithXAsync(leaguePath, x.Id, placed, 4);
 
         AuthenticateAs("x");

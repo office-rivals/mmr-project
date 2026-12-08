@@ -5,17 +5,22 @@ namespace MMRProject.Api.Services.V3;
 
 /// <summary>
 /// Every rating number belongs to one player and one season, and the API returns it only once that player has
-/// played <see cref="MatchCount"/> matches in that season. The answer is the same for every caller, so every
-/// response that carries a rating is built through this class.
+/// played <see cref="PlacementService.MatchCount"/> matches in that season. The answer is the same for every
+/// caller, so every response that carries a rating is built through a <see cref="PlacementView"/> from here.
 /// </summary>
-public class Placement(ApiDbContext dbContext)
+public interface IPlacementService
+{
+    /// <summary>
+    /// Loads the match count per player and season in the league, with each season's start, in one query.
+    /// <paramref name="playerIds"/> narrows it when the response is about a few players; null loads the whole league.
+    /// </summary>
+    Task<PlacementView> LoadAsync(Guid orgId, Guid leagueId, IReadOnlyCollection<Guid>? playerIds = null);
+}
+
+public class PlacementService(ApiDbContext dbContext) : IPlacementService
 {
     public const int MatchCount = 10;
 
-    /// <summary>
-    /// Loads the match count per player and season in the league, with each season's start.
-    /// <paramref name="playerIds"/> narrows it when the response is about a few players; null loads the whole league.
-    /// </summary>
     public async Task<PlacementView> LoadAsync(
         Guid orgId, Guid leagueId, IReadOnlyCollection<Guid>? playerIds = null)
     {
@@ -56,9 +61,9 @@ public sealed class PlacementView
     public bool ShowsMatchRating(Guid leaguePlayerId, Guid seasonId, Guid matchId) =>
         ShowsSeasonRating(leaguePlayerId, seasonId);
 
-    /// <summary>The player's standing in one season: a season leaderboard's mmr, mu, sigma and rank.</summary>
+    /// <summary>The player's standing in one season: a season leaderboard's mmr and rank.</summary>
     public bool ShowsSeasonRating(Guid leaguePlayerId, Guid seasonId) =>
-        _counts.GetValueOrDefault((leaguePlayerId, seasonId)) >= Placement.MatchCount;
+        _counts.GetValueOrDefault((leaguePlayerId, seasonId)) >= PlacementService.MatchCount;
 
     /// <summary>
     /// The live rating on the league player: it belongs to the latest-starting season the player has a match in.

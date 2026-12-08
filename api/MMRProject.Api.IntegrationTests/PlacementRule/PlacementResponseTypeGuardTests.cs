@@ -13,7 +13,7 @@ namespace MMRProject.Api.IntegrationTests.PlacementRule;
 
 /// <summary>
 /// Every response field that looks like a rating has been reviewed against the placement rule. A new one fails
-/// here until it is built through <c>Placement</c> and covered in <see cref="PlacementTests"/>.
+/// here until it is built through <c>IPlacementService</c> and covered in <see cref="PlacementTests"/>.
 /// </summary>
 [Collection("Database")]
 public partial class PlacementResponseTypeGuardTests(PostgresFixture postgres) : IntegrationTestBase(postgres)
@@ -61,7 +61,7 @@ public partial class PlacementResponseTypeGuardTests(PostgresFixture postgres) :
                 {
                     failures.Add(
                         $"`{type.Name}.{property.Name}` exposes mu or sigma. They are internal to the rating " +
-                        "calculator and no v3 response returns them; return the MMR, built through `Placement`.");
+                        "calculator and no v3 response returns them; return the MMR, built through `IPlacementService`.");
                     continue;
                 }
 
@@ -72,7 +72,7 @@ public partial class PlacementResponseTypeGuardTests(PostgresFixture postgres) :
                 {
                     failures.Add(
                         $"`{type.Name}.{property.Name}` looks like a rating. A placing player's rating must not leave " +
-                        "the API: build it through `Placement` (`Services/V3/Placement.cs`), cover it in " +
+                        "the API: build it through `IPlacementService` (`Services/V3/PlacementService.cs`), cover it in " +
                         "`PlacementTests`, then add it to this list.");
                     continue;
                 }

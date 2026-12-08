@@ -11,7 +11,7 @@ namespace MMRProject.Api.IntegrationTests.PlacementRule;
 
 /// <summary>
 /// A rating number belongs to one player and one season, and nobody sees it until that player has played
-/// <see cref="Placement.MatchCount"/> matches in that season: not as a match's rating change, a rating history
+/// <see cref="PlacementService.MatchCount"/> matches in that season: not as a match's rating change, a rating history
 /// entry, a leaderboard rating or a current rating.
 /// </summary>
 [Collection("Database")]
@@ -23,7 +23,7 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
         var (org, league, players) = await SetupAsync();
         var season = await CreateSeason(org.Id, league.Id);
 
-        var matches = await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount - 1);
+        var matches = await PlayMatchesAsync(org.Id, league.Id, players, PlacementService.MatchCount - 1);
 
         foreach (var query in new[] { "", $"?seasonId={season.Id}" })
         {
@@ -47,7 +47,7 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
     {
         var (org, league, players) = await SetupAsync();
         var seasonOne = await CreateSeason(org.Id, league.Id, DateTimeOffset.UtcNow.AddDays(-10));
-        var seasonOneMatches = await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount + 1);
+        var seasonOneMatches = await PlayMatchesAsync(org.Id, league.Id, players, PlacementService.MatchCount + 1);
         var seasonTwo = await CreateSeason(org.Id, league.Id, DateTimeOffset.UtcNow);
         await PlayMatchesAsync(org.Id, league.Id, players, 3);
 
@@ -68,9 +68,9 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
     {
         var (org, league, players) = await SetupAsync();
         await CreateSeason(org.Id, league.Id, DateTimeOffset.UtcNow.AddDays(-10));
-        await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount / 2);
+        await PlayMatchesAsync(org.Id, league.Id, players, PlacementService.MatchCount / 2);
         await CreateSeason(org.Id, league.Id, DateTimeOffset.UtcNow);
-        await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount / 2);
+        await PlayMatchesAsync(org.Id, league.Id, players, PlacementService.MatchCount / 2);
 
         // Ten matches overall, but every one of them placed the player in its season.
         Assert.Empty(await GetLeagueHistoryAsync(org.Id, league.Id, ""));
@@ -81,7 +81,7 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
     {
         var (org, league, players) = await SetupAsync();
         await CreateSeason(org.Id, league.Id, DateTimeOffset.UtcNow.AddDays(-1));
-        var matches = await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount);
+        var matches = await PlayMatchesAsync(org.Id, league.Id, players, PlacementService.MatchCount);
 
         var moved = matches[^1];
         await SetPlayedAtAsync(moved.Id, matches[0].PlayedAt.AddMinutes(-1));
@@ -100,7 +100,7 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
     {
         var (org, league, players) = await SetupAsync();
         await CreateSeason(org.Id, league.Id);
-        var placementMatches = await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount);
+        var placementMatches = await PlayMatchesAsync(org.Id, league.Id, players, PlacementService.MatchCount);
         var (_, _, newcomer) = await SeedTestUser(org.Id, league.Id, "p5", "p5@test.com");
 
         // Three placed players and one on their first match.
@@ -124,7 +124,7 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
 
         // The placed players' own placement matches show again now that they have placed.
         var earlier = listed.Where(m => placementMatches.Any(p => p.Id == m.Id)).ToList();
-        Assert.Equal(Placement.MatchCount, earlier.Count);
+        Assert.Equal(PlacementService.MatchCount, earlier.Count);
         Assert.All(earlier.SelectMany(AllDeltas), d => Assert.NotNull(d));
 
         var newcomerMatch = Assert.Single(await GetMatchesAsync(org.Id, league.Id, $"?leaguePlayerId={newcomer.Id}"));
@@ -136,22 +136,22 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
     {
         var (org, league, players) = await SetupAsync();
         var seasonOne = await CreateSeason(org.Id, league.Id, DateTimeOffset.UtcNow.AddDays(-10));
-        await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount + 1);
+        await PlayMatchesAsync(org.Id, league.Id, players, PlacementService.MatchCount + 1);
         var seasonTwo = await CreateSeason(org.Id, league.Id, DateTimeOffset.UtcNow);
-        await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount - 1);
+        await PlayMatchesAsync(org.Id, league.Id, players, PlacementService.MatchCount - 1);
 
         var seasonOneListed = await GetMatchesAsync(org.Id, league.Id, $"?seasonId={seasonOne.Id}");
-        Assert.Equal(Placement.MatchCount + 1, seasonOneListed.Count);
+        Assert.Equal(PlacementService.MatchCount + 1, seasonOneListed.Count);
         Assert.All(seasonOneListed.SelectMany(AllDeltas), d => Assert.NotNull(d));
 
         var seasonTwoListed = await GetMatchesAsync(org.Id, league.Id, $"?seasonId={seasonTwo.Id}");
-        Assert.Equal(Placement.MatchCount - 1, seasonTwoListed.Count);
+        Assert.Equal(PlacementService.MatchCount - 1, seasonTwoListed.Count);
         Assert.All(seasonTwoListed.SelectMany(AllDeltas), d => Assert.Null(d));
 
         await PlayMatchesAsync(org.Id, league.Id, players, 1);
 
         seasonTwoListed = await GetMatchesAsync(org.Id, league.Id, $"?seasonId={seasonTwo.Id}");
-        Assert.Equal(Placement.MatchCount, seasonTwoListed.Count);
+        Assert.Equal(PlacementService.MatchCount, seasonTwoListed.Count);
         Assert.All(seasonTwoListed.SelectMany(AllDeltas), d => Assert.NotNull(d));
     }
 
@@ -160,7 +160,7 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
     {
         var (org, league, players) = await SetupAsync();
         await CreateSeason(org.Id, league.Id);
-        await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount);
+        await PlayMatchesAsync(org.Id, league.Id, players, PlacementService.MatchCount);
         var (_, _, newcomer) = await SeedTestUser(org.Id, league.Id, "p5", "p5@test.com");
 
         var before = await SubmitAsync(org.Id, league.Id, [players[0].Id, players[1].Id], [players[2].Id, newcomer.Id], 1);
@@ -187,7 +187,7 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
     {
         var (org, league, players) = await SetupAsync();
         var seasonOne = await CreateSeason(org.Id, league.Id, DateTimeOffset.UtcNow.AddDays(-10));
-        var seasonOneMatches = await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount);
+        var seasonOneMatches = await PlayMatchesAsync(org.Id, league.Id, players, PlacementService.MatchCount);
         var seasonTwo = await CreateSeason(org.Id, league.Id, DateTimeOffset.UtcNow);
         await PlayMatchesAsync(org.Id, league.Id, players, 1);
         var p1 = players[0].Id;
@@ -205,7 +205,7 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
             Assert.Equal(0, entry.Rank);
         }
 
-        await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount - 1);
+        await PlayMatchesAsync(org.Id, league.Id, players, PlacementService.MatchCount - 1);
 
         var current = await LoadCurrentRatingAsync(p1);
         foreach (var query in new[] { $"?seasonId={seasonTwo.Id}", "" })
@@ -228,7 +228,7 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
         await PlayMatchesAsync(org.Id, league.Id, players, 1);
         await AssertPlayerRatingHiddenAsync(org.Id, league.Id, p1);
 
-        await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount - 1);
+        await PlayMatchesAsync(org.Id, league.Id, players, PlacementService.MatchCount - 1);
         await AssertPlayerRatingShownAsync(org.Id, league.Id, p1);
 
         // A new season keeps last season's rating until its first match.
@@ -244,11 +244,11 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
     {
         var (org, league, players) = await SetupAsync();
         var season = await CreateSeason(org.Id, league.Id);
-        var matches = await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount);
+        var matches = await PlayMatchesAsync(org.Id, league.Id, players, PlacementService.MatchCount);
         var (_, _, substitute) = await SeedTestUser(org.Id, league.Id, "p5", "p5@test.com");
         var dropped = players[3].Id;
 
-        Assert.Equal(Placement.MatchCount, (await GetPlayerHistoryAsync(org.Id, league.Id, dropped, "")).Count);
+        Assert.Equal(PlacementService.MatchCount, (await GetPlayerHistoryAsync(org.Id, league.Id, dropped, "")).Count);
 
         var edited = matches[0];
         var teams = edited.Teams.OrderBy(t => t.Index).ToList();
@@ -274,7 +274,7 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
         }
 
         var theirMatches = await GetMatchesAsync(org.Id, league.Id, $"?leaguePlayerId={dropped}");
-        Assert.Equal(Placement.MatchCount - 1, theirMatches.Count);
+        Assert.Equal(PlacementService.MatchCount - 1, theirMatches.Count);
         Assert.All(theirMatches, m => Assert.Null(Deltas(m)[dropped]));
     }
 

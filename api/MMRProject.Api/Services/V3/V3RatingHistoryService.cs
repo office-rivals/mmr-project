@@ -12,7 +12,7 @@ public interface IV3RatingHistoryService
     Task<LeagueRatingHistoryResponse> GetLeagueHistoryAsync(Guid orgId, Guid leagueId, Guid? seasonId);
 }
 
-public class V3RatingHistoryService(ApiDbContext dbContext, Placement placement) : IV3RatingHistoryService
+public class V3RatingHistoryService(ApiDbContext dbContext, IPlacementService placement) : IV3RatingHistoryService
 {
     public async Task<RatingHistoryResponse> GetPlayerHistoryAsync(Guid orgId, Guid leagueId, Guid leaguePlayerId, Guid? seasonId)
     {

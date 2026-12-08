@@ -11,7 +11,7 @@ public interface IV3LeaderboardService
     Task<LeaderboardResponse> GetLeaderboardAsync(Guid orgId, Guid leagueId, Guid? seasonId);
 }
 
-public class V3LeaderboardService(ApiDbContext dbContext, Placement placement) : IV3LeaderboardService
+public class V3LeaderboardService(ApiDbContext dbContext, IPlacementService placement) : IV3LeaderboardService
 {
     public async Task<LeaderboardResponse> GetLeaderboardAsync(Guid orgId, Guid leagueId, Guid? seasonId)
     {

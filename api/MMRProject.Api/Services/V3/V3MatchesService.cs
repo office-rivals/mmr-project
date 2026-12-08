@@ -28,7 +28,7 @@ public class V3MatchesService(
     IMMRCalculationApiClient mmrCalculationApiClient,
     IOrganizationService organizationService,
     IV3SeasonService seasonService,
-    Placement placement,
+    IPlacementService placement,
     ILogger<V3MatchesService> logger) : IV3MatchesService
 {
     private const long DefaultMmr = 1500;

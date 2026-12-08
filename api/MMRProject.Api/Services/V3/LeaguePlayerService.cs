@@ -19,7 +19,7 @@ public interface ILeaguePlayerService
 public class LeaguePlayerService(
     ApiDbContext dbContext,
     IUserContextResolver userContextResolver,
-    Placement placement) : ILeaguePlayerService
+    IPlacementService placement) : ILeaguePlayerService
 {
     public async Task<LeaguePlayerResponse> JoinLeagueAsync(Guid orgId, Guid leagueId)
     {
