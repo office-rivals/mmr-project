@@ -39,10 +39,7 @@ func (m CalculationController) SubmitMMRCalculation(c *gin.Context) {
 	}
 	response := m.GenerateResponse(req, team1, team2)
 
-	slog.InfoContext(c.Request.Context(), "mmr calculation",
-		"request", req,
-		"response", response,
-	)
+	slog.InfoContext(c.Request.Context(), "mmr calculation", calculationLogAttrs(req)...)
 
 	c.JSON(http.StatusOK, response)
 }
@@ -78,9 +75,7 @@ func (m CalculationController) SubmitMMRCalculationsBatch(c *gin.Context) {
 		responses[i] = response
 
 		slog.InfoContext(c.Request.Context(), "mmr calculation",
-			"batch.index", i,
-			"request", r,
-			"response", response,
+			append([]any{"batch.index", i}, calculationLogAttrs(r)...)...,
 		)
 
 		for _, player := range team1.Players {
@@ -93,6 +88,15 @@ func (m CalculationController) SubmitMMRCalculationsBatch(c *gin.Context) {
 
 	// Respond with the updated team data
 	c.JSON(http.StatusOK, responses)
+}
+
+// calculationLogAttrs describes a calculation's shape only: ratings must never be logged.
+func calculationLogAttrs(req view.MMRCalculationRequest) []any {
+	return []any{
+		"team1.score", *req.Team1.Score,
+		"team2.score", *req.Team2.Score,
+		"players", len(req.Team1.Players) + len(req.Team2.Players),
+	}
 }
 
 func (m CalculationController) GenerateResponse(r view.MMRCalculationRequest, team1 mmr.TeamV2, team2 mmr.TeamV2) view.MMRCalculationResponse {
