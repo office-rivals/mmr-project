@@ -8,9 +8,13 @@ public record LeaguePlayerResponse
     [Required] public required Guid OrganizationMembershipId { get; init; }
     public string? DisplayName { get; init; }
     public string? Username { get; init; }
-    [Required] public required long Mmr { get; init; }
-    [Required] public required decimal Mu { get; init; }
-    [Required] public required decimal Sigma { get; init; }
+    /// <summary>
+    /// The current rating. Null, like <see cref="Mu"/> and <see cref="Sigma"/>, until the player has placed in the
+    /// latest season they have a match in, and for a player without matches.
+    /// </summary>
+    public long? Mmr { get; init; }
+    public decimal? Mu { get; init; }
+    public decimal? Sigma { get; init; }
     [Required] public required DateTimeOffset CreatedAt { get; init; }
 }
 

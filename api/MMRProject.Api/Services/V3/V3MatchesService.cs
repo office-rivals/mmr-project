@@ -28,6 +28,7 @@ public class V3MatchesService(
     IMMRCalculationApiClient mmrCalculationApiClient,
     IOrganizationService organizationService,
     IV3SeasonService seasonService,
+    Placement placement,
     ILogger<V3MatchesService> logger) : IV3MatchesService
 {
     private const long DefaultMmr = 1500;
@@ -485,7 +486,13 @@ public class V3MatchesService(
             .GroupBy(rh => rh.MatchId)
             .ToDictionary(g => g.Key, g => g.ToDictionary(rh => rh.LeaguePlayerId));
 
-        return matches.Select(m => MapToResponse(m, ratingHistoryByMatch.GetValueOrDefault(m.Id))).ToList();
+        var playerIds = matches
+            .SelectMany(m => m.Teams.SelectMany(t => t.Players.Select(p => p.LeaguePlayerId)))
+            .Distinct()
+            .ToList();
+        var view = await placement.LoadAsync(orgId, leagueId, playerIds);
+
+        return matches.Select(m => MapToResponse(m, ratingHistoryByMatch.GetValueOrDefault(m.Id), view)).ToList();
     }
 
     public async Task<MatchResponse> GetMatchAsync(Guid orgId, Guid leagueId, Guid matchId)
@@ -1088,7 +1095,10 @@ public class V3MatchesService(
             .Where(rh => rh.MatchId == matchId)
             .ToDictionaryAsync(rh => rh.LeaguePlayerId);
 
-        return MapToResponse(match, ratingHistories);
+        var playerIds = match.Teams.SelectMany(t => t.Players.Select(p => p.LeaguePlayerId)).Distinct().ToList();
+        var view = await placement.LoadAsync(orgId, leagueId, playerIds);
+
+        return MapToResponse(match, ratingHistories, view);
     }
 
     private async Task CalculateAndApplyMmr(Guid orgId, V3Match match, List<LeaguePlayer> leaguePlayers)
@@ -1223,7 +1233,8 @@ public class V3MatchesService(
         }
     }
 
-    private static MatchResponse MapToResponse(V3Match match, Dictionary<Guid, RatingHistory>? ratingHistories)
+    private static MatchResponse MapToResponse(
+        V3Match match, Dictionary<Guid, RatingHistory>? ratingHistories, PlacementView view)
     {
         return new MatchResponse
         {
@@ -1247,7 +1258,9 @@ public class V3MatchesService(
                     DisplayName = p.LeaguePlayer?.OrganizationMembership?.GetDisplayName(),
                     Username = p.LeaguePlayer?.OrganizationMembership?.GetUsername(),
                     Index = p.Index,
-                    RatingDelta = ratingHistories?.GetValueOrDefault(p.LeaguePlayerId)?.Delta,
+                    RatingDelta = view.ShowsMatchRating(p.LeaguePlayerId, match.SeasonId, match.Id)
+                        ? ratingHistories?.GetValueOrDefault(p.LeaguePlayerId)?.Delta
+                        : null,
                 }).ToList(),
             }).ToList(),
         };

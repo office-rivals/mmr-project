@@ -962,7 +962,7 @@ public class MatchTests(PostgresFixture postgres) : IntegrationTestBase(postgres
 
         AuthenticateAs("p1");
 
-        await Client.PostAsJsonAsync(
+        var response = await Client.PostAsJsonAsync(
             $"api/v3/organizations/{org.Id}/leagues/{league.Id}/matches",
             new SubmitMatchRequest
             {
@@ -972,13 +972,17 @@ public class MatchTests(PostgresFixture postgres) : IntegrationTestBase(postgres
                     new SubmitMatchTeamRequest { Players = [player3.Id, player4.Id], Score = 5 }
                 ]
             });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var match = await ReadJsonAsync<MatchResponse>(response);
 
-        var response = await Client.GetAsync(
-            $"api/v3/organizations/{org.Id}/leagues/{league.Id}/rating-history/{player1.Id}");
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var history = await ReadJsonAsync<RatingHistoryResponse>(response);
-        Assert.NotNull(history);
-        Assert.NotEmpty(history.Entries);
+        // The rows exist; the API hides them while the players are placing.
+        using var scope = Factory.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<ApiDbContext>();
+        var historyPlayerIds = await dbContext.RatingHistories
+            .Where(rh => rh.MatchId == match!.Id)
+            .Select(rh => rh.LeaguePlayerId)
+            .ToListAsync();
+        Assert.Equivalent(new[] { player1.Id, player2.Id, player3.Id, player4.Id }, historyPlayerIds);
     }
 
     [Fact]

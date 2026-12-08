@@ -11,10 +11,8 @@ public interface IV3LeaderboardService
     Task<LeaderboardResponse> GetLeaderboardAsync(Guid orgId, Guid leagueId, Guid? seasonId);
 }
 
-public class V3LeaderboardService(ApiDbContext dbContext) : IV3LeaderboardService
+public class V3LeaderboardService(ApiDbContext dbContext, Placement placement) : IV3LeaderboardService
 {
-    private const int RankedMatchThreshold = 10;
-
     public async Task<LeaderboardResponse> GetLeaderboardAsync(Guid orgId, Guid leagueId, Guid? seasonId)
     {
         var stats = await GetPlayerStatsAsync(orgId, leagueId, seasonId);
@@ -26,30 +24,30 @@ public class V3LeaderboardService(ApiDbContext dbContext) : IV3LeaderboardServic
             .Where(lp => lp.OrganizationId == orgId && lp.LeagueId == leagueId)
             .ToListAsync();
 
+        var view = await placement.LoadAsync(orgId, leagueId);
+
         var entries = leaguePlayers
             .Select(lp =>
             {
                 var stat = stats.GetValueOrDefault(lp.Id);
-                var wins = stat?.Wins ?? 0;
-                var losses = stat?.Losses ?? 0;
-                var totalMatches = wins + losses;
-                long? mmr = seasonId.HasValue
-                    ? stat?.Mmr
-                    : lp.Mmr;
-                if (totalMatches < RankedMatchThreshold)
-                    mmr = null;
+                var (mmr, mu, sigma) = seasonId.HasValue
+                    ? (stat?.Mmr, stat?.Mu, stat?.Sigma)
+                    : (lp.Mmr, lp.Mu, lp.Sigma);
+                var shown = seasonId.HasValue
+                    ? view.ShowsSeasonRating(lp.Id, seasonId.Value)
+                    : view.ShowsCurrentRating(lp.Id);
 
                 return new LeaderboardEntryResponse
                 {
                     LeaguePlayerId = lp.Id,
                     DisplayName = lp.OrganizationMembership.GetDisplayName(),
                     Username = lp.OrganizationMembership.GetUsername(),
-                    Mmr = mmr,
-                    Mu = lp.Mu,
-                    Sigma = lp.Sigma,
+                    Mmr = shown ? mmr : null,
+                    Mu = shown ? mu : null,
+                    Sigma = shown ? sigma : null,
                     Rank = 0,
-                    Wins = wins,
-                    Losses = losses,
+                    Wins = stat?.Wins ?? 0,
+                    Losses = stat?.Losses ?? 0,
                     WinningStreak = stat?.WinningStreak ?? 0,
                     LosingStreak = stat?.LosingStreak ?? 0,
                 };
@@ -117,6 +115,8 @@ public class V3LeaderboardService(ApiDbContext dbContext) : IV3LeaderboardServic
                 SELECT DISTINCT ON (rh.league_player_id)
                        rh.league_player_id,
                        rh.mmr,
+                       rh.mu,
+                       rh.sigma,
                        m.played_at,
                        m.recorded_at,
                        m.created_at AS match_created_at,
@@ -134,10 +134,12 @@ public class V3LeaderboardService(ApiDbContext dbContext) : IV3LeaderboardServic
                    COUNT(*) FILTER (WHERE NOT pm.is_winner)::int AS Losses,
                    COALESCE((SELECT streak_length FROM current_streaks cs WHERE cs.player_id = pm.player_id AND cs.is_winner), 0)::int AS WinningStreak,
                    COALESCE((SELECT streak_length FROM current_streaks cs WHERE cs.player_id = pm.player_id AND NOT cs.is_winner), 0)::int AS LosingStreak,
-                   ls.mmr AS Mmr
+                   ls.mmr AS Mmr,
+                   ls.mu AS Mu,
+                   ls.sigma AS Sigma
             FROM player_matches pm
             LEFT JOIN latest_season_mmr ls ON ls.league_player_id = pm.player_id
-            GROUP BY pm.player_id, ls.mmr
+            GROUP BY pm.player_id, ls.mmr, ls.mu, ls.sigma
         """;
 
         var seasonParam = seasonId.HasValue ? (object)seasonId.Value : DBNull.Value;
@@ -154,6 +156,8 @@ public class V3LeaderboardService(ApiDbContext dbContext) : IV3LeaderboardServic
                 WinningStreak = r.WinningStreak,
                 LosingStreak = r.LosingStreak,
                 Mmr = r.Mmr,
+                Mu = r.Mu,
+                Sigma = r.Sigma,
             });
     }
 
@@ -185,6 +189,8 @@ public class V3LeaderboardService(ApiDbContext dbContext) : IV3LeaderboardServic
         public int WinningStreak { get; init; }
         public int LosingStreak { get; init; }
         public long? Mmr { get; init; }
+        public decimal? Mu { get; init; }
+        public decimal? Sigma { get; init; }
     }
 
     private record PlayerStats
@@ -194,5 +200,7 @@ public class V3LeaderboardService(ApiDbContext dbContext) : IV3LeaderboardServic
         public int WinningStreak { get; init; }
         public int LosingStreak { get; init; }
         public long? Mmr { get; init; }
+        public decimal? Mu { get; init; }
+        public decimal? Sigma { get; init; }
     }
 }

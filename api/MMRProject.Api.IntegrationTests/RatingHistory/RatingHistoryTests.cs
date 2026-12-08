@@ -5,6 +5,7 @@ using MMRProject.Api.Data;
 using MMRProject.Api.Data.Entities.V3;
 using MMRProject.Api.DTOs.V3;
 using MMRProject.Api.IntegrationTests.Fixtures;
+using MMRProject.Api.Services.V3;
 
 namespace MMRProject.Api.IntegrationTests.RatingHistory;
 
@@ -26,16 +27,7 @@ public class RatingHistoryTests(PostgresFixture postgres) : IntegrationTestBase(
 
         AuthenticateAs("p1");
 
-        await Client.PostAsJsonAsync(
-            $"api/v3/organizations/{org.Id}/leagues/{league.Id}/matches",
-            new SubmitMatchRequest
-            {
-                Teams =
-                [
-                    new SubmitMatchTeamRequest { Players = [player1.Id, player2.Id], Score = 10 },
-                    new SubmitMatchTeamRequest { Players = [player3.Id, player4.Id], Score = 5 }
-                ]
-            });
+        await PlayMatchesAsync(org.Id, league.Id, [player1, player2, player3, player4], Placement.MatchCount);
 
         var response = await Client.GetAsync(
             $"api/v3/organizations/{org.Id}/leagues/{league.Id}/rating-history/{player1.Id}");
@@ -61,17 +53,8 @@ public class RatingHistoryTests(PostgresFixture postgres) : IntegrationTestBase(
 
         AuthenticateAs("p1");
 
-        // Submit match (should land in current/latest season)
-        await Client.PostAsJsonAsync(
-            $"api/v3/organizations/{org.Id}/leagues/{league.Id}/matches",
-            new SubmitMatchRequest
-            {
-                Teams =
-                [
-                    new SubmitMatchTeamRequest { Players = [player1.Id, player2.Id], Score = 10 },
-                    new SubmitMatchTeamRequest { Players = [player3.Id, player4.Id], Score = 5 }
-                ]
-            });
+        // Lands in the current (latest) season
+        await PlayMatchesAsync(org.Id, league.Id, [player1, player2, player3, player4], Placement.MatchCount);
 
         // Filter by season2 (current) - should have entries
         var response = await Client.GetAsync(
@@ -107,17 +90,7 @@ public class RatingHistoryTests(PostgresFixture postgres) : IntegrationTestBase(
 
         AuthenticateAs("p1");
 
-        // Submit match in league1
-        await Client.PostAsJsonAsync(
-            $"api/v3/organizations/{org.Id}/leagues/{league1.Id}/matches",
-            new SubmitMatchRequest
-            {
-                Teams =
-                [
-                    new SubmitMatchTeamRequest { Players = [player1L1.Id, player2L1.Id], Score = 10 },
-                    new SubmitMatchTeamRequest { Players = [player3L1.Id, player4L1.Id], Score = 5 }
-                ]
-            });
+        await PlayMatchesAsync(org.Id, league1.Id, [player1L1, player2L1, player3L1, player4L1], Placement.MatchCount);
 
         // Get history for league1 - should have entries
         var response1 = await Client.GetAsync(
@@ -226,10 +199,9 @@ public class RatingHistoryTests(PostgresFixture postgres) : IntegrationTestBase(
 
         AuthenticateAs("p1");
 
-        var first = await SubmitMatch(org.Id, league.Id, (p1.Id, p2.Id), (p3.Id, p4.Id), 5);
-        var second = await SubmitMatch(org.Id, league.Id, (p1.Id, p2.Id), (p3.Id, p4.Id), 6);
-        var late = await SubmitMatch(org.Id, league.Id, (p1.Id, p2.Id), (p3.Id, p4.Id), 7);
-        var playedAt = await SetPlayedAt(late.Id, first.PlayedAt.AddMinutes(-1));
+        var matches = await PlayMatchesAsync(org.Id, league.Id, [p1, p2, p3, p4], Placement.MatchCount);
+        var late = matches[^1];
+        var playedAt = await SetPlayedAtAsync(late.Id, matches[0].PlayedAt.AddMinutes(-1));
 
         foreach (var query in new[] { "", $"?seasonId={season.Id}" })
         {
@@ -238,7 +210,7 @@ public class RatingHistoryTests(PostgresFixture postgres) : IntegrationTestBase(
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             var history = await ReadJsonAsync<RatingHistoryResponse>(response);
 
-            Assert.Equal([late.Id, first.Id, second.Id], history!.Entries.Select(e => e.MatchId));
+            Assert.Equal(matches.SkipLast(1).Select(m => m.Id).Prepend(late.Id), history!.Entries.Select(e => e.MatchId));
             Assert.Equal(playedAt, history.Entries[0].PlayedAt);
         }
     }
@@ -257,7 +229,7 @@ public class RatingHistoryTests(PostgresFixture postgres) : IntegrationTestBase(
         for (var i = 0; i < 10; i++)
             matches.Add(await SubmitMatch(org.Id, league.Id, (p1.Id, p2.Id), (p3.Id, p4.Id), i));
         var late = matches[^1];
-        var playedAt = await SetPlayedAt(late.Id, matches[0].PlayedAt.AddMinutes(-1));
+        var playedAt = await SetPlayedAtAsync(late.Id, matches[0].PlayedAt.AddMinutes(-1));
 
         var response = await Client.GetAsync(
             $"api/v3/organizations/{org.Id}/leagues/{league.Id}/rating-history");
@@ -279,20 +251,28 @@ public class RatingHistoryTests(PostgresFixture postgres) : IntegrationTestBase(
 
         AuthenticateAs("p1");
 
-        var seasonOneMatch = await SubmitMatch(org.Id, league.Id, (p1.Id, p2.Id), (p3.Id, p4.Id), 5);
+        var players = new[] { p1, p2, p3, p4 };
+        var seasonOneMatches = await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount);
 
         // A backdated season can start before the previous season's last match. A match
         // moved into that overlap still rates after every earlier-season match.
-        await CreateSeason(org.Id, league.Id, seasonOneMatch.PlayedAt.AddHours(-1));
-        var seasonTwoMatch = await SubmitMatch(org.Id, league.Id, (p1.Id, p2.Id), (p3.Id, p4.Id), 6);
-        await SetPlayedAt(seasonTwoMatch.Id, seasonOneMatch.PlayedAt.AddMinutes(-30));
+        await CreateSeason(org.Id, league.Id, seasonOneMatches[0].PlayedAt.AddHours(-1));
+        var seasonTwoMatches = await PlayMatchesAsync(org.Id, league.Id, players, Placement.MatchCount);
+        await SetPlayedAtAsync(seasonTwoMatches[0].Id, seasonOneMatches[0].PlayedAt.AddMinutes(-30));
 
         var response = await Client.GetAsync(
             $"api/v3/organizations/{org.Id}/leagues/{league.Id}/rating-history/{p1.Id}");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var history = await ReadJsonAsync<RatingHistoryResponse>(response);
 
-        Assert.Equal([seasonOneMatch.Id, seasonTwoMatch.Id], history!.Entries.Select(e => e.MatchId));
+        var ids = history!.Entries.Select(e => e.MatchId).ToList();
+        Assert.Equal(2 * Placement.MatchCount, ids.Count);
+        Assert.Equal(
+            seasonOneMatches.Select(m => m.Id).ToHashSet(),
+            ids.Take(Placement.MatchCount).ToHashSet());
+        Assert.Equal(
+            seasonTwoMatches.Select(m => m.Id).ToHashSet(),
+            ids.Skip(Placement.MatchCount).ToHashSet());
     }
 
     private async Task<(LeaguePlayer P1, LeaguePlayer P2, LeaguePlayer P3, LeaguePlayer P4)> SeedFourPlayers(
@@ -320,18 +300,5 @@ public class RatingHistoryTests(PostgresFixture postgres) : IntegrationTestBase(
             });
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await ReadJsonAsync<MatchResponse>(response))!;
-    }
-
-    // Whole seconds, so the value reads back unchanged: Postgres keeps microseconds,
-    // .NET on Linux has 100 ns ticks.
-    private async Task<DateTimeOffset> SetPlayedAt(Guid matchId, DateTimeOffset playedAt)
-    {
-        playedAt = playedAt.AddTicks(-(playedAt.Ticks % TimeSpan.TicksPerSecond));
-        using var scope = Factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<ApiDbContext>();
-        await db.V3Matches
-            .Where(m => m.Id == matchId)
-            .ExecuteUpdateAsync(u => u.SetProperty(m => m.PlayedAt, playedAt));
-        return playedAt;
     }
 }

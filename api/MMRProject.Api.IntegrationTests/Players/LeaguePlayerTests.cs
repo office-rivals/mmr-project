@@ -1,4 +1,7 @@
 using System.Net;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using MMRProject.Api.Data;
 using MMRProject.Api.Data.Entities.V3;
 using MMRProject.Api.DTOs.V3;
 using MMRProject.Api.IntegrationTests.Fixtures;
@@ -9,7 +12,7 @@ namespace MMRProject.Api.IntegrationTests.Players;
 public class LeaguePlayerTests(PostgresFixture postgres) : IntegrationTestBase(postgres)
 {
     [Fact]
-    public async Task JoinLeague_CreatesPlayerWithDefaultMmr()
+    public async Task JoinLeague_CreatesPlayerWithAHiddenRating()
     {
         var org = await CreateOrganization();
         var league = await CreateLeague(org.Id);
@@ -22,7 +25,16 @@ public class LeaguePlayerTests(PostgresFixture postgres) : IntegrationTestBase(p
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var player = await ReadJsonAsync<LeaguePlayerResponse>(response);
         Assert.NotNull(player);
-        Assert.True(player.Mmr > 0);
+        Assert.Null(player.Mmr);
+        Assert.Null(player.Mu);
+        Assert.Null(player.Sigma);
+
+        using var scope = Factory.Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<ApiDbContext>();
+        var stored = await dbContext.LeaguePlayers.SingleAsync(lp => lp.Id == player.Id);
+        Assert.Equal(1500, stored.Mmr);
+        Assert.Equal(25.0m, stored.Mu);
+        Assert.Equal(8.333m, stored.Sigma);
     }
 
     [Fact]

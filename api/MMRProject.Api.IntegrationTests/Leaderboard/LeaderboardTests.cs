@@ -27,8 +27,10 @@ public class LeaderboardTests(PostgresFixture postgres) : IntegrationTestBase(po
         var leaderboard = await ReadJsonAsync<LeaderboardResponse>(response);
         Assert.NotNull(leaderboard);
         Assert.Equal(3, leaderboard.Entries.Count);
-        // No matches yet → all players are unranked (rank 0, mmr null).
+        // No matches yet → all players are unranked (rank 0, mmr, mu and sigma null).
         Assert.All(leaderboard.Entries, e => Assert.Null(e.Mmr));
+        Assert.All(leaderboard.Entries, e => Assert.Null(e.Mu));
+        Assert.All(leaderboard.Entries, e => Assert.Null(e.Sigma));
         Assert.All(leaderboard.Entries, e => Assert.Equal(0, e.Rank));
     }
 
@@ -149,6 +151,8 @@ public class LeaderboardTests(PostgresFixture postgres) : IntegrationTestBase(po
 
         var p1Entry = lb.Entries.Single(e => e.LeaguePlayerId == p1.Id);
         Assert.Null(p1Entry.Mmr);
+        Assert.Null(p1Entry.Mu);
+        Assert.Null(p1Entry.Sigma);
         Assert.Equal(0, p1Entry.Rank); // unranked
         Assert.Equal(5, p1Entry.Wins);
     }
