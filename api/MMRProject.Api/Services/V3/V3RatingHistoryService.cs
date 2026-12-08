@@ -44,7 +44,7 @@ public class V3RatingHistoryService(ApiDbContext dbContext, IPlacementService pl
             })
             .ToListAsync();
 
-        var view = await placement.LoadAsync(orgId, leagueId, [leaguePlayerId]);
+        var view = await placement.LoadAsync(orgId, leagueId, [leaguePlayerId], SeasonScope(seasonId));
         var histories = rows
             .Where(r => view.ShowsMatchRating(leaguePlayerId, r.SeasonId, r.Entry.MatchId))
             .Select(r => r.Entry)
@@ -76,7 +76,7 @@ public class V3RatingHistoryService(ApiDbContext dbContext, IPlacementService pl
             })
             .ToListAsync();
 
-        var view = await placement.LoadAsync(orgId, leagueId);
+        var view = await placement.LoadAsync(orgId, leagueId, seasonIds: SeasonScope(seasonId));
         var entries = rows
             .Where(r => view.ShowsMatchRating(r.LeaguePlayerId, r.SeasonId, r.MatchId))
             .Select(r => new LeagueRatingHistoryEntry
@@ -91,6 +91,8 @@ public class V3RatingHistoryService(ApiDbContext dbContext, IPlacementService pl
 
         return new LeagueRatingHistoryResponse { Entries = entries };
     }
+
+    private static Guid[]? SeasonScope(Guid? seasonId) => seasonId is { } id ? [id] : null;
 
     // Rating order: a season seeds from the one before it, so season start comes first.
     // A match moved into a backdated season's overlap still lists after the earlier season.

@@ -148,6 +148,14 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
         Assert.Equal(PlacementService.MatchCount - 1, seasonTwoListed.Count);
         Assert.All(seasonTwoListed.SelectMany(AllDeltas), d => Assert.Null(d));
 
+        // A list across both seasons answers each match by its own season.
+        var bothListed = await GetMatchesAsync(org.Id, league.Id, "");
+        var bySeason = bothListed.ToLookup(m => m.SeasonId);
+        Assert.Equal(PlacementService.MatchCount + 1, bySeason[seasonOne.Id].Count());
+        Assert.Equal(PlacementService.MatchCount - 1, bySeason[seasonTwo.Id].Count());
+        Assert.All(bySeason[seasonOne.Id].SelectMany(AllDeltas), d => Assert.NotNull(d));
+        Assert.All(bySeason[seasonTwo.Id].SelectMany(AllDeltas), d => Assert.Null(d));
+
         await PlayMatchesAsync(org.Id, league.Id, players, 1);
 
         seasonTwoListed = await GetMatchesAsync(org.Id, league.Id, $"?seasonId={seasonTwo.Id}");

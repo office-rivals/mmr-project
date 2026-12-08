@@ -13,8 +13,12 @@ public interface IPlacementService
     /// <summary>
     /// Loads the match count per player and season in the league, with each season's start, in one query.
     /// <paramref name="playerIds"/> narrows it when the response is about a few players; null loads the whole league.
+    /// <paramref name="seasonIds"/> narrows it to the seasons a response's ratings belong to; the view then answers
+    /// only for those seasons and, like <see cref="ForSeason"/>, hides the current rating.
     /// </summary>
-    Task<PlacementView> LoadAsync(Guid orgId, Guid leagueId, IReadOnlyCollection<Guid>? playerIds = null);
+    Task<PlacementView> LoadAsync(
+        Guid orgId, Guid leagueId, IReadOnlyCollection<Guid>? playerIds = null,
+        IReadOnlyCollection<Guid>? seasonIds = null);
 
     /// <summary>
     /// For a response about one season when the caller has already counted each player's matches in it, so no
@@ -32,9 +36,10 @@ public class PlacementService(ApiDbContext dbContext) : IPlacementService
     public const int MatchCount = 10;
 
     public async Task<PlacementView> LoadAsync(
-        Guid orgId, Guid leagueId, IReadOnlyCollection<Guid>? playerIds = null)
+        Guid orgId, Guid leagueId, IReadOnlyCollection<Guid>? playerIds = null,
+        IReadOnlyCollection<Guid>? seasonIds = null)
     {
-        if (playerIds is { Count: 0 })
+        if (playerIds is { Count: 0 } || seasonIds is { Count: 0 })
             return new PlacementView([], []);
 
         var query = dbContext.MatchTeamPlayers
@@ -42,17 +47,22 @@ public class PlacementService(ApiDbContext dbContext) : IPlacementService
             .Where(p => p.MatchTeam.Match.OrganizationId == orgId && p.MatchTeam.Match.LeagueId == leagueId);
         if (playerIds is not null)
             query = query.Where(p => playerIds.Contains(p.LeaguePlayerId));
+        if (seasonIds is not null)
+            query = query.Where(p => seasonIds.Contains(p.MatchTeam.Match.SeasonId));
 
         var counts = await query
             .GroupBy(p => new { p.LeaguePlayerId, p.MatchTeam.Match.SeasonId, p.MatchTeam.Match.Season.StartsAt })
             .Select(g => new SeasonCount(g.Key.LeaguePlayerId, g.Key.SeasonId, g.Key.StartsAt, g.Count()))
             .ToListAsync();
 
+        // Narrowed to some seasons, the latest of them need not be the player's latest season.
         return new PlacementView(
             counts.ToDictionary(c => (c.LeaguePlayerId, c.SeasonId), c => c.Count),
-            counts
-                .GroupBy(c => c.LeaguePlayerId)
-                .ToDictionary(g => g.Key, g => g.MaxBy(c => c.StartsAt)!.SeasonId));
+            seasonIds is not null
+                ? []
+                : counts
+                    .GroupBy(c => c.LeaguePlayerId)
+                    .ToDictionary(g => g.Key, g => g.MaxBy(c => c.StartsAt)!.SeasonId));
     }
 
     public PlacementView ForSeason(Guid seasonId, IReadOnlyDictionary<Guid, int> matchCountByPlayer) =>

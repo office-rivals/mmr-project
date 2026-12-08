@@ -1082,7 +1082,7 @@ public class V3MatchesService(
 
     /// <summary>
     /// Loads the rating changes of <paramref name="matches"/> and maps them, with one placement view for every
-    /// player in them.
+    /// player and season in them.
     /// </summary>
     private async Task<List<MatchResponse>> MapToResponsesAsync(Guid orgId, Guid leagueId, List<V3Match> matches)
     {
@@ -1100,7 +1100,8 @@ public class V3MatchesService(
             .SelectMany(m => m.Teams.SelectMany(t => t.Players.Select(p => p.LeaguePlayerId)))
             .Distinct()
             .ToList();
-        var view = await placement.LoadAsync(orgId, leagueId, playerIds);
+        var seasonIds = matches.Select(m => m.SeasonId).Distinct().ToList();
+        var view = await placement.LoadAsync(orgId, leagueId, playerIds, seasonIds);
 
         return matches.Select(m => MapToResponse(m, ratingHistoryByMatch.GetValueOrDefault(m.Id), view)).ToList();
     }
