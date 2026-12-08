@@ -81,6 +81,12 @@ These endpoints accept only a signed-in session:
 
 As a result, a PAT can't create or revoke tokens, accept invites, or create organizations on your behalf.
 
+## Ratings during placement
+
+A player's first 10 matches of a season are placement matches. Until a player has 10 matches in a season, the API returns `null` for their `mmr`, `mu`, `sigma` and each match's `ratingDelta` from that season, gives them rank 0 on that season's leaderboard, and leaves their rating-history entries for that season out. Their current rating on the players endpoints, and on the leaderboard without a `seasonId`, follows the latest season they have a match in. This is the same for every caller: the player themselves, moderators, owners, and any token.
+
+Match results stay public, so a placing player's rating can still be worked out by replaying their matches through the open-source rating calculator. The rule covers what the API returns.
+
 ## Security expectations
 
 Non-admin users can't:

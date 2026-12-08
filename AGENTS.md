@@ -106,6 +106,22 @@ Entities live in `api/MMRProject.Api/Data/Entities/`. The non-obvious parts:
 and links to Clerk via `IdentityUserId`; **PlayerHistory** and
 **MmrCalculation** are per-match snapshots and deltas, not live state.
 
+### Placement
+
+A player's first 10 matches of a season are placement matches
+(`Placement.MatchCount` in the API, `RANKED_MATCH_THRESHOLD` in the frontend).
+**The API never returns a placing player's rating, nor anything it follows from
+by simple arithmetic**: `mmr`, `mu`, `sigma`, a rating-history entry, a match's
+`ratingDelta`, a rank, a win chance or a team average. Every rating number
+belongs to one player and one season, and leaves the API only once that player
+has 10 matches in that season. The answer is the same for every caller.
+`Placement` (`api/MMRProject.Api/Services/V3/Placement.cs`) is the only code
+that decides this. Build every response that carries a rating through it, and
+hide in the API, not only in the UI. `PlacementEndpointGuardTests` and
+`PlacementResponseTypeGuardTests` fail when an endpoint or field goes around it.
+Known limit: a rating can be recomputed by replaying the public match results
+through the open-source calculator. The rule covers what the API returns.
+
 ## Configuration
 
 The AppHost injects everything below except Clerk keys (set those via AppHost
