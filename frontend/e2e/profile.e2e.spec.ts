@@ -93,4 +93,28 @@ test.describe('Player profile', () => {
       page.getByRole('region', { name: 'Rating over time' })
     ).toHaveCount(0);
   });
+
+  test("a placing player's match cards show no rating change for them", async ({
+    page,
+  }) => {
+    await page.goto(
+      `/test-org/test-league/player/${PLACEMENT_LEAGUE_PLAYER_ID}`
+    );
+
+    // The profile player is the first row of each card's left team. Every
+    // player row is a `p.space-x-1`, ending in "(±N)" when the API sent a
+    // change, so the last check finds a placed player among the opponents.
+    const delta = /\([+-]?\d+\)/;
+    const leftColumns = page.locator('.flex.flex-1.flex-col.items-start');
+    await expect(leftColumns.first()).toBeVisible();
+    const count = await leftColumns.count();
+    for (let i = 0; i < count; i++) {
+      await expect(leftColumns.nth(i).locator('p').first()).not.toHaveText(
+        delta
+      );
+    }
+    await expect(
+      page.locator('p.space-x-1').filter({ hasText: delta }).first()
+    ).toBeVisible();
+  });
 });
