@@ -59,6 +59,7 @@ public record MatchTeamPlayerResponse
     public string? DisplayName { get; init; }
     public string? Username { get; init; }
     [Required] public required int Index { get; init; }
+    /// <summary>Null until the player has placed in the match's season.</summary>
     public long? RatingDelta { get; init; }
 }
 

@@ -18,7 +18,8 @@ public interface ILeaguePlayerService
 
 public class LeaguePlayerService(
     ApiDbContext dbContext,
-    IUserContextResolver userContextResolver) : ILeaguePlayerService
+    IUserContextResolver userContextResolver,
+    IPlacementService placement) : ILeaguePlayerService
 {
     public async Task<LeaguePlayerResponse> JoinLeagueAsync(Guid orgId, Guid leagueId)
     {
@@ -67,7 +68,7 @@ public class LeaguePlayerService(
         await dbContext.SaveChangesAsync();
         await transaction.CommitAsync();
 
-        return MapToResponse(leaguePlayer, membership);
+        return MapToResponse(leaguePlayer, membership, placement.ForNewPlayer());
     }
 
     public async Task<List<LeaguePlayerResponse>> GetLeaguePlayersAsync(Guid orgId, Guid leagueId)
@@ -79,7 +80,8 @@ public class LeaguePlayerService(
             .Where(lp => lp.LeagueId == leagueId && lp.OrganizationId == orgId)
             .ToListAsync();
 
-        return players.Select(lp => MapToResponse(lp, lp.OrganizationMembership)).ToList();
+        var view = await placement.LoadAsync(orgId, leagueId);
+        return players.Select(lp => MapToResponse(lp, lp.OrganizationMembership, view)).ToList();
     }
 
     public async Task<LeaguePlayerResponse> GetLeaguePlayerAsync(Guid orgId, Guid leagueId, Guid playerId)
@@ -92,7 +94,8 @@ public class LeaguePlayerService(
                                        && lp.OrganizationId == orgId)
             ?? throw new NotFoundException($"League player with ID '{playerId}' not found");
 
-        return MapToResponse(player, player.OrganizationMembership);
+        var view = await placement.LoadAsync(orgId, leagueId, [player.Id]);
+        return MapToResponse(player, player.OrganizationMembership, view);
     }
 
     public async Task<LeaguePlayerResponse?> GetMeAsync(Guid orgId, Guid leagueId)
@@ -107,20 +110,24 @@ public class LeaguePlayerService(
                                        && lp.OrganizationMembership.User!.IdentityUserId == identityUserId
                                        && lp.OrganizationMembership.Status == MembershipStatus.Active);
 
-        return player == null ? null : MapToResponse(player, player.OrganizationMembership);
+        if (player == null)
+            return null;
+
+        var view = await placement.LoadAsync(orgId, leagueId, [player.Id]);
+        return MapToResponse(player, player.OrganizationMembership, view);
     }
 
-    private static LeaguePlayerResponse MapToResponse(LeaguePlayer player, OrganizationMembership membership)
+    private static LeaguePlayerResponse MapToResponse(
+        LeaguePlayer player, OrganizationMembership membership, PlacementView view)
     {
+        var shown = view.ShowsCurrentRating(player.Id);
         return new LeaguePlayerResponse
         {
             Id = player.Id,
             OrganizationMembershipId = player.OrganizationMembershipId,
             DisplayName = membership.GetDisplayName(),
             Username = membership.GetUsername(),
-            Mmr = player.Mmr,
-            Mu = player.Mu,
-            Sigma = player.Sigma,
+            Mmr = shown ? player.Mmr : null,
             CreatedAt = player.CreatedAt
         };
     }

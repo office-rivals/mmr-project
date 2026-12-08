@@ -12,10 +12,8 @@ public interface IV3RatingHistoryService
     Task<LeagueRatingHistoryResponse> GetLeagueHistoryAsync(Guid orgId, Guid leagueId, Guid? seasonId);
 }
 
-public class V3RatingHistoryService(ApiDbContext dbContext) : IV3RatingHistoryService
+public class V3RatingHistoryService(ApiDbContext dbContext, IPlacementService placement) : IV3RatingHistoryService
 {
-    private const int RankedMatchThreshold = 10;
-
     public async Task<RatingHistoryResponse> GetPlayerHistoryAsync(Guid orgId, Guid leagueId, Guid leaguePlayerId, Guid? seasonId)
     {
         var playerExists = await dbContext.Set<LeaguePlayer>()
@@ -31,18 +29,26 @@ public class V3RatingHistoryService(ApiDbContext dbContext) : IV3RatingHistorySe
         if (seasonId.HasValue)
             query = query.Where(rh => rh.Match.SeasonId == seasonId.Value);
 
-        var histories = await OrderByMatch(query)
-            .Select(rh => new RatingHistoryEntryResponse
+        var rows = await OrderByMatch(query)
+            .Select(rh => new
             {
-                MatchId = rh.MatchId,
-                Mmr = rh.Mmr,
-                Mu = rh.Mu,
-                Sigma = rh.Sigma,
-                Delta = rh.Delta,
-                PlayedAt = rh.Match.PlayedAt,
-                RecordedAt = rh.Match.RecordedAt,
+                rh.Match.SeasonId,
+                Entry = new RatingHistoryEntryResponse
+                {
+                    MatchId = rh.MatchId,
+                    Mmr = rh.Mmr,
+                    Delta = rh.Delta,
+                    PlayedAt = rh.Match.PlayedAt,
+                    RecordedAt = rh.Match.RecordedAt,
+                },
             })
             .ToListAsync();
+
+        var view = await placement.LoadAsync(orgId, leagueId, [leaguePlayerId], SeasonScope(seasonId));
+        var histories = rows
+            .Where(r => view.ShowsMatchRating(leaguePlayerId, r.SeasonId, r.Entry.MatchId))
+            .Select(r => r.Entry)
+            .ToList();
 
         return new RatingHistoryResponse { Entries = histories };
     }
@@ -63,20 +69,16 @@ public class V3RatingHistoryService(ApiDbContext dbContext) : IV3RatingHistorySe
             {
                 rh.LeaguePlayerId,
                 rh.MatchId,
+                rh.Match.SeasonId,
                 rh.Mmr,
                 rh.Match.PlayedAt,
                 rh.Match.RecordedAt,
             })
             .ToListAsync();
 
-        var includedPlayerIds = rows
-            .GroupBy(r => r.LeaguePlayerId)
-            .Where(g => g.Count() >= RankedMatchThreshold)
-            .Select(g => g.Key)
-            .ToHashSet();
-
+        var view = await placement.LoadAsync(orgId, leagueId, seasonIds: SeasonScope(seasonId));
         var entries = rows
-            .Where(r => includedPlayerIds.Contains(r.LeaguePlayerId))
+            .Where(r => view.ShowsMatchRating(r.LeaguePlayerId, r.SeasonId, r.MatchId))
             .Select(r => new LeagueRatingHistoryEntry
             {
                 LeaguePlayerId = r.LeaguePlayerId,
@@ -89,6 +91,8 @@ public class V3RatingHistoryService(ApiDbContext dbContext) : IV3RatingHistorySe
 
         return new LeagueRatingHistoryResponse { Entries = entries };
     }
+
+    private static Guid[]? SeasonScope(Guid? seasonId) => seasonId is { } id ? [id] : null;
 
     // Rating order: a season seeds from the one before it, so season start comes first.
     // A match moved into a backdated season's overlap still lists after the earlier season.

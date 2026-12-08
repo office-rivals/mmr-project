@@ -1,8 +1,11 @@
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using MMRProject.Api.Data;
 using MMRProject.Api.Data.Entities.V3;
+using MMRProject.Api.DTOs.V3;
 using MMRProject.Api.IntegrationTests.Fixtures;
 using MMRProject.Api.Services.V3;
 using Npgsql;
@@ -281,5 +284,57 @@ public abstract class IntegrationTestBase : IAsyncLifetime
         using var scope = Factory.Services.CreateScope();
         var coordinator = scope.ServiceProvider.GetRequiredService<IV3PendingMatchCoordinator>();
         await coordinator.ProcessOnceAsync();
+    }
+
+    private int _matchesPlayed;
+
+    /// <summary>
+    /// Submits <paramref name="count"/> 2v2 matches between the same four players,
+    /// oldest first. Every result in a test differs from the others, or the
+    /// duplicate-submission guard would reject it.
+    /// </summary>
+    protected async Task<List<MatchResponse>> PlayMatchesAsync(
+        Guid orgId, Guid leagueId, IReadOnlyList<LeaguePlayer> players, int count)
+    {
+        var (a, b, c, d) = (players[0].Id, players[1].Id, players[2].Id, players[3].Id);
+        var matches = new List<MatchResponse>();
+        for (var i = 0; i < count; i++, _matchesPlayed++)
+        {
+            List<Guid>[] pairing = (_matchesPlayed / 20 % 3) switch
+            {
+                0 => [[a, b], [c, d]],
+                1 => [[a, c], [b, d]],
+                _ => [[a, d], [b, c]],
+            };
+            var winners = pairing[_matchesPlayed / 10 % 2];
+            var losers = pairing[1 - _matchesPlayed / 10 % 2];
+
+            var response = await Client.PostAsJsonAsync(
+                $"api/v3/organizations/{orgId}/leagues/{leagueId}/matches",
+                new SubmitMatchRequest
+                {
+                    Teams =
+                    [
+                        new SubmitMatchTeamRequest { Players = [winners[0], winners[1]], Score = 10 },
+                        new SubmitMatchTeamRequest { Players = [losers[0], losers[1]], Score = _matchesPlayed % 10 },
+                    ],
+                });
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            matches.Add((await ReadJsonAsync<MatchResponse>(response))!);
+        }
+        return matches;
+    }
+
+    // Whole seconds, so the value reads back unchanged: Postgres keeps microseconds,
+    // .NET on Linux has 100 ns ticks.
+    protected async Task<DateTimeOffset> SetPlayedAtAsync(Guid matchId, DateTimeOffset playedAt)
+    {
+        playedAt = playedAt.AddTicks(-(playedAt.Ticks % TimeSpan.TicksPerSecond));
+        using var scope = Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApiDbContext>();
+        await db.V3Matches
+            .Where(m => m.Id == matchId)
+            .ExecuteUpdateAsync(u => u.SetProperty(m => m.PlayedAt, playedAt));
+        return playedAt;
     }
 }
