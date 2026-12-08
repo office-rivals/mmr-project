@@ -30,9 +30,7 @@ public class V3LeaderboardService(ApiDbContext dbContext, Placement placement) :
             .Select(lp =>
             {
                 var stat = stats.GetValueOrDefault(lp.Id);
-                var (mmr, mu, sigma) = seasonId.HasValue
-                    ? (stat?.Mmr, stat?.Mu, stat?.Sigma)
-                    : (lp.Mmr, lp.Mu, lp.Sigma);
+                long? mmr = seasonId.HasValue ? stat?.Mmr : lp.Mmr;
                 var shown = seasonId.HasValue
                     ? view.ShowsSeasonRating(lp.Id, seasonId.Value)
                     : view.ShowsCurrentRating(lp.Id);
@@ -43,8 +41,6 @@ public class V3LeaderboardService(ApiDbContext dbContext, Placement placement) :
                     DisplayName = lp.OrganizationMembership.GetDisplayName(),
                     Username = lp.OrganizationMembership.GetUsername(),
                     Mmr = shown ? mmr : null,
-                    Mu = shown ? mu : null,
-                    Sigma = shown ? sigma : null,
                     Rank = 0,
                     Wins = stat?.Wins ?? 0,
                     Losses = stat?.Losses ?? 0,
@@ -115,8 +111,6 @@ public class V3LeaderboardService(ApiDbContext dbContext, Placement placement) :
                 SELECT DISTINCT ON (rh.league_player_id)
                        rh.league_player_id,
                        rh.mmr,
-                       rh.mu,
-                       rh.sigma,
                        m.played_at,
                        m.recorded_at,
                        m.created_at AS match_created_at,
@@ -134,12 +128,10 @@ public class V3LeaderboardService(ApiDbContext dbContext, Placement placement) :
                    COUNT(*) FILTER (WHERE NOT pm.is_winner)::int AS Losses,
                    COALESCE((SELECT streak_length FROM current_streaks cs WHERE cs.player_id = pm.player_id AND cs.is_winner), 0)::int AS WinningStreak,
                    COALESCE((SELECT streak_length FROM current_streaks cs WHERE cs.player_id = pm.player_id AND NOT cs.is_winner), 0)::int AS LosingStreak,
-                   ls.mmr AS Mmr,
-                   ls.mu AS Mu,
-                   ls.sigma AS Sigma
+                   ls.mmr AS Mmr
             FROM player_matches pm
             LEFT JOIN latest_season_mmr ls ON ls.league_player_id = pm.player_id
-            GROUP BY pm.player_id, ls.mmr, ls.mu, ls.sigma
+            GROUP BY pm.player_id, ls.mmr
         """;
 
         var seasonParam = seasonId.HasValue ? (object)seasonId.Value : DBNull.Value;
@@ -156,8 +148,6 @@ public class V3LeaderboardService(ApiDbContext dbContext, Placement placement) :
                 WinningStreak = r.WinningStreak,
                 LosingStreak = r.LosingStreak,
                 Mmr = r.Mmr,
-                Mu = r.Mu,
-                Sigma = r.Sigma,
             });
     }
 
@@ -189,8 +179,6 @@ public class V3LeaderboardService(ApiDbContext dbContext, Placement placement) :
         public int WinningStreak { get; init; }
         public int LosingStreak { get; init; }
         public long? Mmr { get; init; }
-        public decimal? Mu { get; init; }
-        public decimal? Sigma { get; init; }
     }
 
     private record PlayerStats
@@ -200,7 +188,5 @@ public class V3LeaderboardService(ApiDbContext dbContext, Placement placement) :
         public int WinningStreak { get; init; }
         public int LosingStreak { get; init; }
         public long? Mmr { get; init; }
-        public decimal? Mu { get; init; }
-        public decimal? Sigma { get; init; }
     }
 }

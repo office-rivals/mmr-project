@@ -28,22 +28,19 @@ public partial class PlacementResponseTypeGuardTests(PostgresFixture postgres) :
     private static readonly Dictionary<(Type Type, string Property), Hiding> Reviewed = new()
     {
         [(typeof(LeaguePlayerResponse), nameof(LeaguePlayerResponse.Mmr))] = Hiding.NullWhenPlacing,
-        [(typeof(LeaguePlayerResponse), nameof(LeaguePlayerResponse.Mu))] = Hiding.NullWhenPlacing,
-        [(typeof(LeaguePlayerResponse), nameof(LeaguePlayerResponse.Sigma))] = Hiding.NullWhenPlacing,
         [(typeof(LeaderboardEntryResponse), nameof(LeaderboardEntryResponse.Mmr))] = Hiding.NullWhenPlacing,
-        [(typeof(LeaderboardEntryResponse), nameof(LeaderboardEntryResponse.Mu))] = Hiding.NullWhenPlacing,
-        [(typeof(LeaderboardEntryResponse), nameof(LeaderboardEntryResponse.Sigma))] = Hiding.NullWhenPlacing,
         [(typeof(LeaderboardEntryResponse), nameof(LeaderboardEntryResponse.Rank))] = Hiding.ZeroWhenPlacing,
         [(typeof(MatchTeamPlayerResponse), nameof(MatchTeamPlayerResponse.RatingDelta))] = Hiding.NullWhenPlacing,
         [(typeof(RatingHistoryEntryResponse), nameof(RatingHistoryEntryResponse.Mmr))] = Hiding.EntryLeftOutWhenPlacing,
-        [(typeof(RatingHistoryEntryResponse), nameof(RatingHistoryEntryResponse.Mu))] = Hiding.EntryLeftOutWhenPlacing,
-        [(typeof(RatingHistoryEntryResponse), nameof(RatingHistoryEntryResponse.Sigma))] = Hiding.EntryLeftOutWhenPlacing,
         [(typeof(RatingHistoryEntryResponse), nameof(RatingHistoryEntryResponse.Delta))] = Hiding.EntryLeftOutWhenPlacing,
         [(typeof(LeagueRatingHistoryEntry), nameof(LeagueRatingHistoryEntry.Mmr))] = Hiding.EntryLeftOutWhenPlacing,
     };
 
     // The writes whose answers PlacementEndpointGuardTests scans.
     private static readonly HashSet<string> WalkedWrites = ["SubmitMatch", "UpdateMatch", "SubmitResult", "JoinLeague"];
+
+    // Internal to the rating calculator: no v3 response carries them, placing or not.
+    private static readonly HashSet<string> InternalWords = ["Mu", "Sigma"];
 
     private static readonly HashSet<string> RatingWords =
     [
@@ -60,6 +57,14 @@ public partial class PlacementResponseTypeGuardTests(PostgresFixture postgres) :
         {
             foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
             {
+                if (Words(property.Name).Any(InternalWords.Contains))
+                {
+                    failures.Add(
+                        $"`{type.Name}.{property.Name}` exposes mu or sigma. They are internal to the rating " +
+                        "calculator and no v3 response returns them; return the MMR, built through `Placement`.");
+                    continue;
+                }
+
                 if (!LooksLikeARating(property.Name))
                     continue;
 
@@ -122,8 +127,10 @@ public partial class PlacementResponseTypeGuardTests(PostgresFixture postgres) :
             $"{string.Join(", ", unwalked)}. Scan the write there, then add it to {nameof(WalkedWrites)}.");
     }
 
-    private static bool LooksLikeARating(string propertyName) =>
-        CapitalisedWord().Matches(propertyName).Any(m => RatingWords.Contains(m.Value));
+    private static IEnumerable<string> Words(string propertyName) =>
+        CapitalisedWord().Matches(propertyName).Select(m => m.Value);
+
+    private static bool LooksLikeARating(string propertyName) => Words(propertyName).Any(RatingWords.Contains);
 
     private static bool IsNullable(PropertyInfo property) =>
         !property.PropertyType.IsValueType || Nullable.GetUnderlyingType(property.PropertyType) != null;

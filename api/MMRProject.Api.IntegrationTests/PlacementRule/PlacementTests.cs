@@ -195,15 +195,13 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
         // A past season shows the rating the player ended it on, not today's.
         var seasonOneEnd = await LoadRatingAsync(p1, seasonOneMatches[^1].Id);
         var pastEntry = await GetLeaderboardEntryAsync(org.Id, league.Id, p1, $"?seasonId={seasonOne.Id}");
-        Assert.Equal(seasonOneEnd.Mmr, pastEntry.Mmr);
-        Assert.Equal(seasonOneEnd.Mu, pastEntry.Mu);
-        Assert.Equal(seasonOneEnd.Sigma, pastEntry.Sigma);
+        Assert.Equal(seasonOneEnd, pastEntry.Mmr);
 
         // Placing this season: hidden there, and across seasons despite 11 matches overall.
         foreach (var query in new[] { $"?seasonId={seasonTwo.Id}", "" })
         {
             var entry = await GetLeaderboardEntryAsync(org.Id, league.Id, p1, query);
-            AssertRatingHidden(entry.Mmr, entry.Mu, entry.Sigma);
+            Assert.Null(entry.Mmr);
             Assert.Equal(0, entry.Rank);
         }
 
@@ -213,9 +211,7 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
         foreach (var query in new[] { $"?seasonId={seasonTwo.Id}", "" })
         {
             var entry = await GetLeaderboardEntryAsync(org.Id, league.Id, p1, query);
-            Assert.Equal(current.Mmr, entry.Mmr);
-            Assert.Equal(current.Mu, entry.Mu);
-            Assert.Equal(current.Sigma, entry.Sigma);
+            Assert.Equal(current, entry.Mmr);
         }
     }
 
@@ -287,9 +283,7 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
         var current = await LoadCurrentRatingAsync(leaguePlayerId);
         foreach (var player in await GetLeaguePlayerViewsAsync(orgId, leagueId, leaguePlayerId))
         {
-            Assert.Equal(current.Mmr, player.Mmr);
-            Assert.Equal(current.Mu, player.Mu);
-            Assert.Equal(current.Sigma, player.Sigma);
+            Assert.Equal(current, player.Mmr);
         }
     }
 
@@ -297,15 +291,8 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
     {
         foreach (var player in await GetLeaguePlayerViewsAsync(orgId, leagueId, leaguePlayerId))
         {
-            AssertRatingHidden(player.Mmr, player.Mu, player.Sigma);
+            Assert.Null(player.Mmr);
         }
-    }
-
-    private static void AssertRatingHidden(long? mmr, decimal? mu, decimal? sigma)
-    {
-        Assert.Null(mmr);
-        Assert.Null(mu);
-        Assert.Null(sigma);
     }
 
     // The signed-in player as the list, the lookup by id and "me" each return them.
@@ -403,19 +390,19 @@ public class PlacementTests(PostgresFixture postgres) : IntegrationTestBase(post
 
     private static IEnumerable<long?> AllDeltas(MatchResponse match) => Deltas(match).Values;
 
-    private async Task<(long Mmr, decimal Mu, decimal Sigma)> LoadRatingAsync(Guid leaguePlayerId, Guid matchId)
+    private async Task<long> LoadRatingAsync(Guid leaguePlayerId, Guid matchId)
     {
         using var scope = Factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApiDbContext>();
         var rating = await db.RatingHistories.SingleAsync(rh => rh.LeaguePlayerId == leaguePlayerId && rh.MatchId == matchId);
-        return (rating.Mmr, rating.Mu, rating.Sigma);
+        return rating.Mmr;
     }
 
-    private async Task<(long Mmr, decimal Mu, decimal Sigma)> LoadCurrentRatingAsync(Guid leaguePlayerId)
+    private async Task<long> LoadCurrentRatingAsync(Guid leaguePlayerId)
     {
         using var scope = Factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApiDbContext>();
         var player = await db.LeaguePlayers.SingleAsync(lp => lp.Id == leaguePlayerId);
-        return (player.Mmr, player.Mu, player.Sigma);
+        return player.Mmr;
     }
 }

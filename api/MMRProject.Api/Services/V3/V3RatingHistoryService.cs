@@ -37,8 +37,6 @@ public class V3RatingHistoryService(ApiDbContext dbContext, Placement placement)
                 {
                     MatchId = rh.MatchId,
                     Mmr = rh.Mmr,
-                    Mu = rh.Mu,
-                    Sigma = rh.Sigma,
                     Delta = rh.Delta,
                     PlayedAt = rh.Match.PlayedAt,
                     RecordedAt = rh.Match.RecordedAt,

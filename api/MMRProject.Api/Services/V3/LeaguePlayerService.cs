@@ -129,8 +129,6 @@ public class LeaguePlayerService(
             DisplayName = membership.GetDisplayName(),
             Username = membership.GetUsername(),
             Mmr = shown ? player.Mmr : null,
-            Mu = shown ? player.Mu : null,
-            Sigma = shown ? player.Sigma : null,
             CreatedAt = player.CreatedAt
         };
     }

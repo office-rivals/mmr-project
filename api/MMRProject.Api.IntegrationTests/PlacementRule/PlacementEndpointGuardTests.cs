@@ -126,8 +126,8 @@ public partial class PlacementEndpointGuardTests(PostgresFixture postgres) : Int
         var joinResponse = await Client.PostAsync($"{seed.LeaguePath}/players", null);
         Assert.Equal(HttpStatusCode.Created, joinResponse.StatusCode);
         var joined = (await ReadJsonAsync<LeaguePlayerResponse>(joinResponse))!;
-        if (joined.Mmr != null || joined.Mu != null || joined.Sigma != null)
-            _findings.Add($"POST players as n1: a player without matches got mmr {joined.Mmr}, mu {joined.Mu}, sigma {joined.Sigma}");
+        if (joined.Mmr != null)
+            _findings.Add($"POST players as n1: a player without matches got mmr {joined.Mmr}");
 
         await WalkAsync(routes, values, "after the writes");
 

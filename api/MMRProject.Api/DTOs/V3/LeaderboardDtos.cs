@@ -13,12 +13,9 @@ public record LeaderboardEntryResponse
     public string? DisplayName { get; init; }
     public string? Username { get; init; }
     /// <summary>
-    /// Null, like <see cref="Mu"/> and <see cref="Sigma"/>, until the player has placed in the season (without a
-    /// season: in the latest season they have a match in).
+    /// Null until the player has placed in the season (without a season: in the latest season they have a match in).
     /// </summary>
     public long? Mmr { get; init; }
-    public decimal? Mu { get; init; }
-    public decimal? Sigma { get; init; }
     /// <summary>0 while the player has not placed.</summary>
     [Required] public required int Rank { get; init; }
     [Required] public required int Wins { get; init; }

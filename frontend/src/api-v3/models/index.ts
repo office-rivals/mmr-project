@@ -210,10 +210,8 @@ export interface LeaguePlayerResponse {
   organizationMembershipId: string;
   displayName?: string;
   username?: string;
-  /** Null, like mu and sigma, until the player has placed (10 matches in the latest season they played in). */
+  /** Null until the player has placed (10 matches in the latest season they played in). */
   mmr: number | null;
-  mu: number | null;
-  sigma: number | null;
   createdAt: string;
 }
 
@@ -303,10 +301,8 @@ export interface LeaderboardEntryResponse {
   leaguePlayerId: string;
   displayName?: string;
   username?: string;
-  /** Null, like mu and sigma, until the player has placed; rank is then 0. */
+  /** Null until the player has placed; rank is then 0. */
   mmr: number | null;
-  mu: number | null;
-  sigma: number | null;
   rank: number;
   wins: number;
   losses: number;
@@ -322,8 +318,6 @@ export interface RatingHistoryResponse {
 export interface RatingHistoryEntryResponse {
   matchId: string;
   mmr: number;
-  mu: number;
-  sigma: number;
   delta: number;
   playedAt: string;
   recordedAt: string;

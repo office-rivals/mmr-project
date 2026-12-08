@@ -26,8 +26,6 @@ public class LeaguePlayerTests(PostgresFixture postgres) : IntegrationTestBase(p
         var player = await ReadJsonAsync<LeaguePlayerResponse>(response);
         Assert.NotNull(player);
         Assert.Null(player.Mmr);
-        Assert.Null(player.Mu);
-        Assert.Null(player.Sigma);
 
         using var scope = Factory.Services.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<ApiDbContext>();

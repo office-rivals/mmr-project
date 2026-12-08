@@ -111,10 +111,12 @@ and links to Clerk via `IdentityUserId`; **PlayerHistory** and
 A player's first 10 matches of a season are placement matches
 (`Placement.MatchCount` in the API, `RANKED_MATCH_THRESHOLD` in the frontend).
 **The API never returns a placing player's rating, nor anything it follows from
-by simple arithmetic**: `mmr`, `mu`, `sigma`, a rating-history entry, a match's
-`ratingDelta`, a rank, a win chance or a team average. Every rating number
-belongs to one player and one season, and leaves the API only once that player
-has 10 matches in that season. The answer is the same for every caller.
+by simple arithmetic**: `mmr`, a rating-history entry, a match's `ratingDelta`,
+a rank, a win chance or a team average. Every rating number belongs to one
+player and one season, and leaves the API only once that player has 10 matches
+in that season. The answer is the same for every caller. The OpenSkill `mu` and
+`sigma` are internal to the rating calculation: no v3 response returns them,
+for any player.
 `Placement` (`api/MMRProject.Api/Services/V3/Placement.cs`) is the only code
 that decides this. Build every response that carries a rating through it, and
 hide in the API, not only in the UI. `PlacementEndpointGuardTests` and
