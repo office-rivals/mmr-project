@@ -32,14 +32,14 @@ func (m CalculationController) SubmitMMRCalculation(c *gin.Context) {
 		return
 	}
 
-	team1, team2, err := m.calculateMatch(req, nil)
+	team1, team2, inputs, err := m.calculateMatch(req, nil)
 	if err != nil {
 		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	response := m.GenerateResponse(req, team1, team2)
 
-	slog.InfoContext(c.Request.Context(), "mmr calculation", calculationLogAttrs(req)...)
+	slog.LogAttrs(c.Request.Context(), slog.LevelInfo, "mmr calculation", calculationLogAttrs(req, inputs, response)...)
 
 	c.JSON(http.StatusOK, response)
 }
@@ -66,7 +66,7 @@ func (m CalculationController) SubmitMMRCalculationsBatch(c *gin.Context) {
 	responses := make([]view.MMRCalculationResponse, len(req))
 	playerMap := make(PlayerMMRResultMap)
 	for i, r := range req {
-		team1, team2, err := m.calculateMatch(r, playerMap)
+		team1, team2, inputs, err := m.calculateMatch(r, playerMap)
 		if err != nil {
 			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": err.Error(), "batchIndex": i})
 			return
@@ -74,8 +74,8 @@ func (m CalculationController) SubmitMMRCalculationsBatch(c *gin.Context) {
 		response := m.GenerateResponse(r, team1, team2)
 		responses[i] = response
 
-		slog.InfoContext(c.Request.Context(), "mmr calculation",
-			append([]any{"batch.index", i}, calculationLogAttrs(r)...)...,
+		slog.LogAttrs(c.Request.Context(), slog.LevelInfo, "mmr calculation",
+			append([]slog.Attr{slog.Int("batch.index", i)}, calculationLogAttrs(r, inputs, response)...)...,
 		)
 
 		for _, player := range team1.Players {
@@ -90,13 +90,74 @@ func (m CalculationController) SubmitMMRCalculationsBatch(c *gin.Context) {
 	c.JSON(http.StatusOK, responses)
 }
 
-// calculationLogAttrs describes a calculation's shape only: ratings must never be logged.
-func calculationLogAttrs(req view.MMRCalculationRequest) []any {
-	return []any{
-		"team1.score", *req.Team1.Score,
-		"team2.score", *req.Team2.Score,
-		"players", len(req.Team1.Players) + len(req.Team2.Players),
+// playerInput is the rating a player's calculation actually started from: the
+// requested rating, the soft-reset default for a previous-season rating, or,
+// in a batch, the rating carried forward from the player's earlier match.
+type playerInput struct {
+	rating  types.Rating
+	carried bool
+}
+
+// calculationLogAttrs records every input and output of one calculation as
+// flat, scalar attributes so each value is its own queryable field once
+// exported. Players are numbered from 1 in request order, team 1 first, which
+// is the order the caller assigned their ids in. The MMR change is measured
+// from the starting rating, so a season soft reset does not count as one.
+func calculationLogAttrs(req view.MMRCalculationRequest, inputs []playerInput, response view.MMRCalculationResponse) []slog.Attr {
+	requested := append(append([]view.MMRCalculationPlayerRating{}, req.Team1.Players...), req.Team2.Players...)
+	results := append(append([]view.PlayerMMRResult{}, response.Team1.Players...), response.Team2.Players...)
+
+	attrs := []slog.Attr{
+		slog.Int("team1.score", *req.Team1.Score),
+		slog.Int("team2.score", *req.Team2.Score),
+		slog.Int("players", len(requested)),
 	}
+
+	maxChange := 0
+	for i, in := range requested {
+		prefix := fmt.Sprintf("player.%d.", i+1)
+		team := 1
+		if i >= len(req.Team1.Players) {
+			team = 2
+		}
+		start := inputs[i]
+		out := results[i]
+		startMMR := int(mmr.RankingDisplayValue(start.rating.Mu, start.rating.Sigma))
+		change := out.MMR - startMMR
+		maxChange = max(maxChange, change, -change)
+
+		attrs = append(attrs, slog.Int64(prefix+"id", in.Id), slog.Int(prefix+"team", team))
+		if in.Mu != nil {
+			attrs = append(attrs, slog.Float64(prefix+"mu_in", *in.Mu))
+		}
+		if in.Sigma != nil {
+			attrs = append(attrs, slog.Float64(prefix+"sigma_in", *in.Sigma))
+		}
+		attrs = append(attrs,
+			slog.Bool(prefix+"prev_season", in.IsPreviousSeasonRating != nil && *in.IsPreviousSeasonRating),
+			slog.Bool(prefix+"carried", start.carried),
+			slog.Float64(prefix+"mu_eff", start.rating.Mu),
+			slog.Float64(prefix+"sigma_eff", start.rating.Sigma),
+			slog.Int(prefix+"mmr_eff", startMMR),
+			slog.Float64(prefix+"mu_out", out.Mu),
+			slog.Float64(prefix+"sigma_out", out.Sigma),
+			slog.Int(prefix+"mmr_out", out.MMR),
+			slog.Int(prefix+"mmr_change", change),
+		)
+	}
+
+	return append(attrs, slog.Int("max_abs_mmr_change", maxChange))
+}
+
+func startingRatings(playerMap PlayerMMRResultMap, teams ...mmr.TeamV2) []playerInput {
+	var inputs []playerInput
+	for _, team := range teams {
+		for _, player := range team.Players {
+			_, carried := playerMap[player.Id]
+			inputs = append(inputs, playerInput{rating: player.Player, carried: carried})
+		}
+	}
+	return inputs
 }
 
 func (m CalculationController) GenerateResponse(r view.MMRCalculationRequest, team1 mmr.TeamV2, team2 mmr.TeamV2) view.MMRCalculationResponse {
@@ -109,9 +170,9 @@ func (m CalculationController) GenerateResponse(r view.MMRCalculationRequest, te
 
 type PlayerMMRResultMap map[int64]types.Rating
 
-func (m CalculationController) calculateMatch(req view.MMRCalculationRequest, playerMap PlayerMMRResultMap) (mmr.TeamV2, mmr.TeamV2, error) {
+func (m CalculationController) calculateMatch(req view.MMRCalculationRequest, playerMap PlayerMMRResultMap) (mmr.TeamV2, mmr.TeamV2, []playerInput, error) {
 	if err := ensurePlayers(req); err != nil {
-		return mmr.TeamV2{}, mmr.TeamV2{}, err
+		return mmr.TeamV2{}, mmr.TeamV2{}, nil, err
 	}
 
 	team1 := mmr.TeamV2{
@@ -123,8 +184,11 @@ func (m CalculationController) calculateMatch(req view.MMRCalculationRequest, pl
 		Score:   int16(*req.Team2.Score),
 	}
 
+	// Taken before CalculateNewMMRV2, which overwrites each player's rating in place.
+	inputs := startingRatings(playerMap, team1, team2)
+
 	t1, t2 := mmr.CalculateNewMMRV2(&team1, &team2)
-	return t1, t2, nil
+	return t1, t2, inputs, nil
 }
 
 func (m CalculationController) buildTeamPlayers(ratings []view.MMRCalculationPlayerRating, playerMap PlayerMMRResultMap) []mmr.PlayerV2 {
