@@ -90,7 +90,8 @@ Place each new endpoint by what it returns:
   and shapes them for that screen. Only the frontend depends on it, so it
   changes with the screen.
 - **Data rules go in the API**, where every app meets them: access checks,
-  validation, and what is withheld from whom.
+  validation, and what is withheld, such as a placing player's rating (see
+  [Placement](#placement)).
 - **The MMR API is internal**: rating maths, called by the API alone.
 
 When a screen needs something the API can't answer, add the general resource
