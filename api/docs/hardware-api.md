@@ -168,9 +168,9 @@ or, once the board is back in the lobby, its latest game still to claim:
 | Table code only: ended (finished or rated) less than 2 min ago | `/<org>/<league>/tables/<tableId>`, so the result shows first (`tableMatchId` / `matchId` set as below) |
 | Live (being played, or teams made at 0:0) | `/<org>/<league>/tables/<tableId>` (the live table page) |
 | Finished, linked, waiting for the auto-submit or a confirm | `/<org>/<league>/tables/<tableId>` |
-| Finished, unlinked, within the claim window | `/<org>/<league>/submit?table=<tableId>&match=<tableMatchId>` (prefilled; `tableMatchId` set) |
+| Finished, unlinked, within the claim window | `/<org>/<league>/submit-table?table=<tableId>&match=<tableMatchId>` (prefilled; `tableMatchId` set) |
 | Rated (submitted) | `/<org>/<league>/match/<matchId>` (the match page with its goals; `matchId` set) |
-| None, discarded or expired | `/<org>/<league>/submit?table=<tableId>` |
+| None, discarded or expired | `/<org>/<league>/submit-table?table=<tableId>` |
 - **Card code** (shown on the scoreboard after an unknown card is scanned): links that card to the
   viewer (see [Cards](#cards)). Valid for 10 minutes, and used up once the card is linked. A code is
 10 Crockford base32 characters (unguessable and case-insensitive), so a short link is about

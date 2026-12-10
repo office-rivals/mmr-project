@@ -347,7 +347,7 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
                 .ExecuteUpdateAsync(s => s.SetProperty(m => m.EndedAt, m => m.EndedAt!.Value.AddMinutes(-3)));
         }
 
-        Assert.StartsWith($"/{t.Org.Slug}/{t.League.Slug}/submit?table={t.TableId}&match=",
+        Assert.StartsWith($"/{t.Org.Slug}/{t.League.Slug}/submit-table?table={t.TableId}&match=",
             (await ReadJsonAsync<ShortLinkResponse>(await Client.GetAsync(resolve)))!.Path);
 
         // A board on the table; team names default to Red / White and must differ.
@@ -1585,7 +1585,7 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         var matchCode = state.ClaimUrl[^10..];
         var resolved = await ReadJsonAsync<ShortLinkResponse>(
             await client.GetAsync($"api/v3/short-links/{matchCode.ToLowerInvariant()}"));
-        Assert.Equal($"/{t.Org.Slug}/{t.League.Slug}/submit?table={t.TableId}&match={state.Match!.Id}", resolved!.Path);
+        Assert.Equal($"/{t.Org.Slug}/{t.League.Slug}/submit-table?table={t.TableId}&match={state.Match!.Id}", resolved!.Path);
 
         // The permanent table code opens the latest claimable match, or the table once there is none.
         var tableCode = state.TableUrl![^10..];
@@ -2420,7 +2420,7 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         Assert.Equal(HttpStatusCode.BadRequest, (await SetOther("a_b")).StatusCode);
 
         // Idle: the submit page for the table.
-        Assert.Equal((t.TableId, $"{page}/submit?table={t.TableId}"), ((await Resolve()).TableId, (await Resolve()).Path));
+        Assert.Equal((t.TableId, $"{page}/submit-table?table={t.TableId}"), ((await Resolve()).TableId, (await Resolve()).Path));
 
         // Live: the table page, by table and by match code.
         await PostGoal(goalA, t, 1);
@@ -2451,7 +2451,7 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         Assert.Equal($"{page}/tables/{t.TableId}", (await Resolve()).Path);
         await EndedMinutesAgo(3);
         var claimable = await Resolve();
-        Assert.Equal($"{page}/submit?table={t.TableId}&match={saved.Match!.Id}", claimable.Path);
+        Assert.Equal($"{page}/submit-table?table={t.TableId}&match={saved.Match!.Id}", claimable.Path);
         await PostAction(board, t, new { type = "new_game", expected_version = saved.Version, save = true });
         Assert.Equal(claimable.Path, (await Resolve()).Path);
 

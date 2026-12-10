@@ -1645,8 +1645,8 @@ public class TableMatchService(
             : target is { Status: TableMatchStatus.Live } or { Status: TableMatchStatus.Finished, ActiveMatchId: not null }
                 ? $"/{orgSlug}/{league.Slug}/tables/{table.Id}"
             // Who played? The submit page, prefilled.
-            : claimable ? $"/{orgSlug}/{league.Slug}/submit?table={table.Id}&match={target!.Id}"
-            : $"/{orgSlug}/{league.Slug}/submit?table={table.Id}";
+            : claimable ? $"/{orgSlug}/{league.Slug}/submit-table?table={table.Id}&match={target!.Id}"
+            : $"/{orgSlug}/{league.Slug}/submit-table?table={table.Id}";
         match = claimable ? target : null;
 
         return new ShortLinkResponse
