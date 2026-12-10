@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import {
-  DeviceAttentionChip,
+  DeviceStatus,
   deviceProblems,
   unassignedDevices,
 } from './device-health';
@@ -63,16 +63,17 @@ it('flags any beam state but OK, unknown ones as a warning', () => {
   ]);
 });
 
-it('counts the devices that need attention on a table', () => {
-  // The chip checks against the real clock: seen just now.
-  const seen = (extra: Partial<DeviceResponse> = {}) =>
-    device({ lastSeenAt: new Date().toISOString(), ...extra });
-  const html = (devices: DeviceResponse[]) =>
-    renderToStaticMarkup(<DeviceAttentionChip devices={devices} />);
-  expect(html([seen()])).toBe('');
-  expect(
-    html([seen({ lowBatt: true }), seen({ lowBatt: true }), seen()])
-  ).toContain('2 devices need attention');
+it('shows one status per device: the worst problem, else OK', () => {
+  const status = (d: DeviceResponse) =>
+    renderToStaticMarkup(<DeviceStatus problems={deviceProblems(d, now)} />);
+  expect(status(device())).toContain('OK');
+  // A severe beam outranks the low battery listed before it.
+  const both = status(
+    device({ lowBatt: true, lastStatus: { beam: beam('blocked') } })
+  );
+  expect(both).toContain('Beam blocked');
+  expect(both).toContain('+1');
+  expect(both).not.toContain('Battery low<');
 });
 
 it('lists the devices no table card shows, freshly woken first', () => {

@@ -66,7 +66,8 @@ export function deviceProblems(
       severe: beam.health === 'blocked' || beam.health === 'sensor_dead',
     });
   }
-  return problems;
+  // Stable: severe ones first, each group in the order above.
+  return problems.sort((a, b) => Number(b.severe) - Number(a.severe));
 }
 
 /**
@@ -88,37 +89,37 @@ const tone = (severe: boolean) =>
     ? 'border-destructive/30 bg-destructive/10 text-destructive'
     : 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400';
 
-/** "2 devices need attention" on a table; nothing when all are fine. */
-export function DeviceAttentionChip({
-  devices,
-}: {
-  devices: DeviceResponse[];
-}) {
-  const problems = devices.map((d) => deviceProblems(d));
-  const count = problems.filter((p) => p.length > 0).length;
-  if (count === 0) return null;
-  const severe = problems.flat().some((p) => p.severe);
+/**
+ * A device's one coloured badge: its worst problem ("+2" when there are
+ * more), or a green dot and "OK". Colour means someone has to do something.
+ */
+export function DeviceStatus({ problems }: { problems: DeviceProblem[] }) {
+  const [worst, ...rest] = problems;
+  if (!worst)
+    return (
+      <span className="flex items-center gap-1.5 text-muted-foreground">
+        <span className="size-2 rounded-full bg-green-500" aria-hidden />
+        OK
+      </span>
+    );
   return (
-    <Badge
-      variant="outline"
-      className={cn('gap-1 whitespace-nowrap', tone(severe))}
-    >
-      <TriangleAlert className="size-3" aria-hidden />
-      {count === 1 ? '1 device needs' : `${count} devices need`} attention
-    </Badge>
-  );
-}
-
-/** One problem as a chip, for the device's own row. */
-export function DeviceProblemChip({ problem }: { problem: DeviceProblem }) {
-  return (
-    <Badge
-      variant="outline"
-      className={cn('whitespace-nowrap', tone(problem.severe))}
-      title={problem.hint}
-    >
-      {problem.text}
-    </Badge>
+    <span className="flex items-center gap-1.5">
+      <Badge
+        variant="outline"
+        className={cn('whitespace-nowrap', tone(worst.severe))}
+        title={worst.hint}
+      >
+        {worst.text}
+      </Badge>
+      {rest.length > 0 && (
+        <span
+          className="text-muted-foreground"
+          title={rest.map((p) => p.text).join(', ')}
+        >
+          +{rest.length}
+        </span>
+      )}
+    </span>
   );
 }
 

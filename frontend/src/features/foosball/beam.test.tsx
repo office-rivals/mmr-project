@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import {
   BeamConfigForm,
-  BeamHealthBadge,
+  BeamCheck,
   ambientPanelUrl,
   beamReadings,
   parseBeamConfig,
@@ -41,13 +41,13 @@ it('leaves out readings not taken this wake, without crashing', () => {
   });
   expect(beamReadings(blocked)).toBe('mode A');
   const html = renderToStaticMarkup(
-    <BeamHealthBadge beam={blocked} statusAt="2026-10-16T10:00:40Z" />
+    <BeamCheck beam={blocked} statusAt="2026-10-16T10:00:40Z" />
   );
-  expect(html).toContain('Beam blocked');
+  expect(html).toContain('mode A');
   expect(html).not.toContain('checked');
 });
 
-it('shows the state of a beam whose readings are not numbers', () => {
+it('shows a beam whose readings are not numbers', () => {
   // The status is stored as the device sent it, so nothing checked the types.
   const malformed = beam({
     health: 'blocked',
@@ -59,31 +59,19 @@ it('shows the state of a beam whose readings are not numbers', () => {
     'ambient 0.4 µA · ball 1.23 µA · mode A'
   );
   const html = renderToStaticMarkup(
-    <BeamHealthBadge beam={malformed} statusAt="2026-10-16T10:00:40Z" />
+    <BeamCheck beam={malformed} statusAt="2026-10-16T10:00:40Z" />
   );
-  expect(html).toContain('Beam blocked');
+  expect(html).toContain('ambient 0.4 µA');
   expect(html).not.toContain('checked');
 });
 
-it('shows the state, what to do, and when it was checked', () => {
+it('says when the beam was checked, and nothing without a report', () => {
   const html = renderToStaticMarkup(
-    <BeamHealthBadge
-      beam={beam({ health: 'blocked' })}
-      statusAt="2026-10-16T10:00:40Z"
-    />
+    <BeamCheck beam={beam()} statusAt="2026-10-16T10:00:40Z" />
   );
-  expect(html).toContain('Beam blocked');
-  expect(html).toContain('Empty the drawer');
+  expect(html).toContain('lit 73 µA');
   expect(html).toContain('dateTime="2026-10-16T10:00:00.000Z"');
-});
-
-it('never shows an unknown state as OK, and nothing without a report', () => {
-  const html = renderToStaticMarkup(
-    <BeamHealthBadge beam={beam({ health: 'new_state' as never })} />
-  );
-  expect(html).toContain('Beam: new_state');
-  expect(html).toContain('amber');
-  expect(renderToStaticMarkup(<BeamHealthBadge beam={null} />)).toBe('');
+  expect(renderToStaticMarkup(<BeamCheck beam={null} />)).toBe('');
 });
 
 it('sends only the filled-in fields, the LED pair together', () => {

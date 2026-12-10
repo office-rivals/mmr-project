@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { createFileRoute, useRouter } from '@tanstack/react-router';
+import {
+  createFileRoute,
+  useRouter,
+  useRouterState,
+} from '@tanstack/react-router';
 import { createServerFn } from '@tanstack/react-start';
-import { BatteryWarning, Check, Copy, Plus, RotateCcw } from 'lucide-react';
+import { Check, ChevronDown, Copy, Plus, RotateCcw } from 'lucide-react';
 import { Alert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -20,18 +24,17 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { HttpErrorView } from '@/components/http-error-view';
 import {
   BeamConfigForm,
-  BeamHealthBadge,
+  BeamCheck,
   ambientPanelUrl,
 } from '@/features/foosball/beam';
 import {
-  DeviceAttentionChip,
-  DeviceProblemChip,
+  DeviceStatus,
   deviceProblems,
   unassignedDevices,
 } from '@/features/foosball/device-health';
 import { LastSeen } from '@/features/foosball/last-seen';
 import { endLabel, otherEnd } from '@/features/foosball/live';
-import { OccupancyBadge } from '@/features/foosball/occupancy';
+import { occupancyText } from '@/features/foosball/occupancy';
 import { useLocaleFormatters } from '@/hooks/use-locale-formatters';
 import { SOUND_VOLUMES } from '@/features/foosball/api';
 import { formatVolts } from '@/features/foosball/format';
@@ -722,7 +725,7 @@ function TableCard({
       window.alert(`Table link: ${url}`);
     }
   };
-  const label = (end?: TableEnd | null) => (end ? endLabel(table, end) : '');
+  const { formatTime } = useLocaleFormatters();
 
   return (
     <Card>
@@ -730,8 +733,9 @@ function TableCard({
         <div>
           <CardTitle className="flex flex-wrap items-center gap-2">
             {table.name}
-            <OccupancyBadge table={table} />
-            <DeviceAttentionChip devices={devices} />
+            <span className="text-sm font-normal text-muted-foreground">
+              {occupancyText(table.occupancy, formatTime, table)}
+            </span>
           </CardTitle>
           <CardDescription>
             {leagueName(leagues, table)} · Teams: {table.endLabelA} ·{' '}
@@ -837,94 +841,22 @@ function TableCard({
         <div className="space-y-2">
           <h3 className="text-sm font-medium">Devices</h3>
           {devices.map((d) => (
-            <div
+            <DeviceItem
               key={d.deviceId}
-              id={`device-${d.deviceId}`}
-              className="flex scroll-mt-20 flex-wrap items-center gap-x-4 gap-y-1 rounded-md border p-3 text-sm target:ring-2 target:ring-ring"
-            >
-              <code className="font-mono">{d.deviceId}</code>
-              {deviceProblems(d)
-                .filter((p) => p.kind !== 'beam')
-                .map((p) => (
-                  <DeviceProblemChip key={p.kind} problem={p} />
-                ))}
-              <Badge variant="outline">
-                {/* One flex item, so a wrapped label flows as text. */}
-                <span>
-                  {d.role === 'Goal'
-                    ? `${table.name} · guarded by ${label(d.end)} · counts for ${label(otherEnd(d.end ?? 'B'))}`
-                    : `Scoreboard · ${label(d.end)} end`}
-                  {/* The counter's debug screen says "End A": match it here. */}
-                  {d.role === 'Goal' && d.end && (
-                    <span className="text-muted-foreground">
-                      {' '}
-                      · end {d.end}
-                    </span>
-                  )}
-                </span>
-              </Badge>
-              <span className="flex items-center gap-1">
-                {d.lowBatt && (
-                  <BatteryWarning
-                    className="h-4 w-4 text-destructive"
-                    aria-label="Low battery"
-                  />
-                )}
-                {formatVolts(d.batteryMv)}
-              </span>
-              <span className="text-muted-foreground">
-                Seen <LastSeen at={d.lastSeenAt} />
-              </span>
-              <span className="text-muted-foreground">
-                fw {d.firmwareVersion ?? '—'}
-              </span>
-              <span className="ml-auto flex gap-1">
-                {d.role === 'Goal' && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() =>
-                      setBeamFor(beamFor === d.deviceId ? null : d.deviceId)
-                    }
-                  >
-                    Beam settings
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onReset(d.deviceId)}
-                >
-                  Reset
-                </Button>
-              </span>
-              <BeamHealthBadge
-                beam={d.lastStatus?.beam}
-                statusAt={d.lastStatusAt}
-              />
-              {grafanaUrl && d.role === 'Goal' && (
-                <a
-                  href={ambientPanelUrl(grafanaUrl, d.deviceId)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="underline underline-offset-4"
-                >
-                  Light by hour of day
-                </a>
-              )}
-              {beamFor === d.deviceId && (
-                <BeamConfigForm
-                  id={d.deviceId}
-                  config={d.beamConfig}
-                  onCancel={() => setBeamFor(null)}
-                  onSave={async (config) => {
-                    if ((await onBeamConfig(d.deviceId, config)).success)
-                      setBeamFor(null);
-                  }}
-                />
-              )}
-              {message(`device:${d.deviceId}`)}
-            </div>
+              device={d}
+              table={table}
+              grafanaUrl={grafanaUrl}
+              beamOpen={beamFor === d.deviceId}
+              onBeamToggle={() =>
+                setBeamFor(beamFor === d.deviceId ? null : d.deviceId)
+              }
+              onReset={() => onReset(d.deviceId)}
+              onBeamConfig={async (config) => {
+                if ((await onBeamConfig(d.deviceId, config)).success)
+                  setBeamFor(null);
+              }}
+              message={message(`device:${d.deviceId}`)}
+            />
           ))}
           {devices.length === 0 && (
             <p className="text-sm text-muted-foreground">
@@ -950,6 +882,121 @@ function TableCard({
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+/**
+ * One device on its table: status, id, position, last seen and battery on
+ * one line; everything else folded under it. Opens by itself when reached by
+ * its `#device-…` link (the overview's "needs attention").
+ */
+function DeviceItem({
+  device: d,
+  table,
+  grafanaUrl,
+  beamOpen,
+  onBeamToggle,
+  onReset,
+  onBeamConfig,
+  message,
+}: {
+  device: DeviceResponse;
+  table: TableResponse;
+  grafanaUrl: string | null;
+  beamOpen: boolean;
+  onBeamToggle: () => void;
+  onReset: () => void;
+  onBeamConfig: (config: BeamConfig) => Promise<void>;
+  /** Outside the fold: an action's answer shows while it's closed too. */
+  message: ReactNode;
+}) {
+  const hash = useRouterState({ select: (s) => s.location.hash });
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (hash === `device-${d.deviceId}`) setOpen(true);
+  }, [hash, d.deviceId]);
+  const problems = deviceProblems(d);
+  const label = (end?: TableEnd | null) => (end ? endLabel(table, end) : '?');
+  return (
+    <div
+      id={`device-${d.deviceId}`}
+      className="scroll-mt-20 rounded-md border text-sm target:ring-2 target:ring-ring"
+    >
+      <details
+        open={open}
+        onToggle={(e) => setOpen(e.currentTarget.open)}
+        className="group"
+      >
+        <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-4 gap-y-1 p-3 hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+          <DeviceStatus problems={problems} />
+          <code className="font-mono">{d.deviceId}</code>
+          <span>
+            {d.role === 'Goal' ? `${label(d.end)} goal` : 'Scoreboard'}
+          </span>
+          <span className="text-muted-foreground">
+            Seen <LastSeen at={d.lastSeenAt} />
+          </span>
+          <span className="text-muted-foreground">
+            {formatVolts(d.batteryMv)}
+          </span>
+          <span className="ml-auto flex items-center gap-1 text-muted-foreground">
+            Details
+            <ChevronDown
+              aria-hidden="true"
+              className="size-4 transition-transform group-open:rotate-180"
+            />
+          </span>
+        </summary>
+        <div className="space-y-2 border-t p-3">
+          {problems.length > 0 && (
+            <ul className="space-y-1">
+              {problems.map((p) => (
+                <li key={p.kind}>
+                  <span className="font-medium">{p.text}:</span> {p.hint}.
+                </li>
+              ))}
+            </ul>
+          )}
+          <BeamCheck beam={d.lastStatus?.beam} statusAt={d.lastStatusAt} />
+          <p className="text-muted-foreground">
+            {d.role === 'Goal'
+              ? `Guarded by ${label(d.end)} · counts for ${label(otherEnd(d.end ?? 'B'))}`
+              : `On the ${label(d.end)} end`}
+            {/* The counter's debug screen says "End A": match it here. */}
+            {d.end && ` · end ${d.end}`} · fw {d.firmwareVersion ?? '—'}
+          </p>
+          <div className="flex flex-wrap items-center gap-1">
+            {grafanaUrl && d.role === 'Goal' && (
+              <a
+                href={ambientPanelUrl(grafanaUrl, d.deviceId)}
+                target="_blank"
+                rel="noreferrer"
+                className="mr-2 underline underline-offset-4"
+              >
+                Light by hour of day
+              </a>
+            )}
+            {d.role === 'Goal' && (
+              <Button variant="ghost" size="sm" onClick={onBeamToggle}>
+                Beam settings
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={onReset}>
+              Reset
+            </Button>
+          </div>
+          {beamOpen && (
+            <BeamConfigForm
+              id={d.deviceId}
+              config={d.beamConfig}
+              onCancel={onBeamToggle}
+              onSave={onBeamConfig}
+            />
+          )}
+        </div>
+      </details>
+      <div className="px-3 pb-3 empty:hidden">{message}</div>
+    </div>
   );
 }
 

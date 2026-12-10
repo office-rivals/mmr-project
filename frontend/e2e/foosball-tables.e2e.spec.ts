@@ -11,6 +11,7 @@ const TABLE_2 = 'f005ba11-0000-0000-0000-000000000002';
 
 const deviceRow = (page: Page, deviceId: string) =>
   page.locator(`#device-${deviceId}`);
+const summary = (row: Locator) => row.locator('summary');
 const tableCard = (page: Page, teams: string) =>
   page.locator('[data-slot="card"]').filter({ hasText: `Teams: ${teams}` });
 
@@ -76,7 +77,9 @@ test.describe('Live table on the phone', () => {
 
   test("a finished table's link opens Who played?", async ({ page }) => {
     await page.goto('/t/table-2');
-    await expect(page).toHaveURL(new RegExp(`/submit\\?table=${TABLE_2}`));
+    await expect(page).toHaveURL(
+      new RegExp(`/submit-table\\?table=${TABLE_2}`)
+    );
     await expect(
       page.getByRole('heading', { name: 'Who played?' })
     ).toBeVisible();
@@ -85,36 +88,38 @@ test.describe('Live table on the phone', () => {
 });
 
 test.describe('Hardware admin', () => {
-  test('labels each device and shows its health', async ({ page }) => {
+  test('shows one status per device, the rest folded', async ({ page }) => {
     await page.goto(HARDWARE_URL);
 
-    await expect(deviceRow(page, 'fb-0123456789ab')).toContainText(
-      'Table 1 · guarded by Red · counts for White · end A'
-    );
-    await expect(deviceRow(page, 'fb-0123456789ab')).toContainText('Beam OK');
-    await expect(deviceRow(page, 'fb-0123456789ac')).toContainText('Beam weak');
-    await expect(deviceRow(page, 'fb-0123456789af')).toContainText(
+    const ok = deviceRow(page, 'fb-0123456789ab');
+    await expect(summary(ok)).toContainText('OK');
+    await expect(summary(ok)).toContainText('Red goal');
+    await expect(summary(ok)).toContainText('Seen');
+    await expect(
+      summary(page.locator('#device-fb-0123456789ac'))
+    ).toContainText('Beam weak');
+    await expect(summary(deviceRow(page, 'fb-0123456789af'))).toContainText(
       'Silent for over 36 h'
     );
-    await expect(deviceRow(page, 'fb-0123456789ad')).toContainText(
-      'Battery low'
-    );
-    await expect(deviceRow(page, 'fb-0123456789ad')).toContainText(
-      'Too much light'
-    );
-    await expect(deviceRow(page, 'fb-0123456789ae')).toContainText(
-      'Table 2 · guarded by Yellow · counts for Blue · end B'
-    );
-    await expect(deviceRow(page, 'fb-0123456789ae')).toContainText(
+    // Two problems: the first, and how many more.
+    const two = summary(deviceRow(page, 'fb-0123456789ad'));
+    await expect(two).toContainText('Battery low');
+    await expect(two).toContainText('+1');
+    await expect(summary(deviceRow(page, 'fb-0123456789ae'))).toContainText(
       'Beam blocked'
     );
+    // The badges say it: no count on the table card.
+    await expect(tableCard(page, 'Red · White')).not.toContainText(
+      'need attention'
+    );
 
-    await expect(tableCard(page, 'Red · White')).toContainText(
-      '2 devices need attention'
-    );
-    await expect(tableCard(page, 'Blue · Yellow')).toContainText(
-      '2 devices need attention'
-    );
+    // Folded until opened.
+    const details = ok.getByText('Guarded by Red · counts for White · end A');
+    await expect(details).toBeHidden();
+    await clickUntilShown(summary(ok), details);
+    const both = deviceRow(page, 'fb-0123456789ad');
+    await clickUntilShown(summary(both), both.getByText('Too much light:'));
+    await expect(both.getByText('Battery low:')).toBeVisible();
   });
 
   test('the overview lists the devices that need attention', async ({
@@ -126,7 +131,10 @@ test.describe('Hardware admin', () => {
 
     await banner.getByRole('link', { name: /fb-0123456789ac/ }).click();
     await expect(page).toHaveURL(`${HARDWARE_URL}#device-fb-0123456789ac`);
-    await expect(deviceRow(page, 'fb-0123456789ac')).toBeVisible();
+    // Reached by its link: opened on its details.
+    await expect(
+      deviceRow(page, 'fb-0123456789ac').getByText('Beam weak:')
+    ).toBeVisible();
   });
 
   test('an unclaimed counter says whose goal it counts', async ({ page }) => {
@@ -164,6 +172,10 @@ test.describe('Hardware admin', () => {
   test('opens the beam settings and their Advanced fold', async ({ page }) => {
     await page.goto(HARDWARE_URL);
     const row = deviceRow(page, 'fb-0123456789ac');
+    await clickUntilShown(
+      summary(row),
+      row.getByRole('button', { name: 'Beam settings' })
+    );
     await clickUntilShown(
       row.getByRole('button', { name: 'Beam settings' }),
       row.getByText('Beam mode')

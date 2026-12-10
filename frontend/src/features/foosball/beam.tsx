@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -28,16 +27,6 @@ export const BEAM_HEALTH: Record<BeamHealth, { text: string; hint?: string }> =
       hint: 'Check the receiver and its wiring',
     },
   };
-
-const COLORS: Record<BeamHealth, string> = {
-  ok: 'border-green-500/30 bg-green-500/20 text-green-700 dark:text-green-400',
-  low_margin:
-    'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400',
-  ambient_high:
-    'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400',
-  blocked: 'border-destructive/30 bg-destructive/10 text-destructive',
-  sensor_dead: 'border-destructive/30 bg-destructive/10 text-destructive',
-};
 
 export const BEAM_MODES: Record<BeamMode, string> = {
   a: 'A (default)',
@@ -74,8 +63,11 @@ export function beamReadings(beam: BeamStatus) {
     .join(' · ');
 }
 
-/** A goal counter's beam health; nothing for firmware without a beam report. */
-export function BeamHealthBadge({
+/**
+ * The beam's last check: its readings and when it ran. Its state and what to
+ * do are the device's problems.
+ */
+export function BeamCheck({
   beam,
   statusAt,
 }: {
@@ -83,8 +75,6 @@ export function BeamHealthBadge({
   statusAt?: string | null;
 }) {
   if (!beam) return null;
-  // An unknown future state shows as a warning, never as OK.
-  const health = BEAM_HEALTH[beam.health] ?? { text: `Beam: ${beam.health}` };
   const checked =
     statusAt && isNumber(beam.checked_s)
       ? new Date(Date.parse(statusAt) - beam.checked_s * 1000)
@@ -93,27 +83,14 @@ export function BeamHealthBadge({
   const checkedAt =
     checked && !Number.isNaN(checked.getTime()) && checked.toISOString();
   return (
-    <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-1">
-      <Badge
-        variant="outline"
-        className={cn(
-          'whitespace-nowrap',
-          COLORS[beam.health] ?? COLORS.low_margin
-        )}
-        title={health.hint}
-      >
-        {health.text}
-      </Badge>
-      {health.hint && <span>{health.hint}.</span>}
-      <span className="text-muted-foreground">
-        {beamReadings(beam)}
-        {checkedAt && (
-          <>
-            {' '}
-            · checked <LastSeen at={checkedAt} />
-          </>
-        )}
-      </span>
+    <span className="text-muted-foreground">
+      Beam: {beamReadings(beam)}
+      {checkedAt && (
+        <>
+          {' '}
+          · checked <LastSeen at={checkedAt} />
+        </>
+      )}
     </span>
   );
 }
