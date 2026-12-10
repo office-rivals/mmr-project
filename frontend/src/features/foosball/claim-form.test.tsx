@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   ClaimForm,
   pickClaimMatch,
-  chipPlayers,
-  slotsFromMatch,
+  rematchFromTable,
+  team1EndFor,
   toPlayerRequest,
 } from './claim-form';
 import type { LeaguePlayerResponse } from '@/api-v3';
@@ -53,79 +53,62 @@ const render = (teamSize: number, previousMatch: TableMatchResponse | null) =>
   );
 
 describe('ClaimForm', () => {
-  it('follows the league team size, labelled by table end', () => {
-    const doubles = render(2, null);
-    for (const label of [
-      'Window player 1',
-      'Window player 2',
-      'Door player 1',
-      'Door player 2',
-    ])
-      expect(doubles).toContain(label);
-
-    const singles = render(1, null);
-    expect(singles).toContain('Door player 1');
-    expect(singles).not.toContain('player 2');
-  });
-
-  it('puts the scoreboard-left end first and offers a "Me" chip', () => {
+  it("shows the table's score in scoreboard order, then the submit page's team step", () => {
     const markup = render(2, null);
-    expect(markup.indexOf('Door player 1')).toBeLessThan(
-      markup.indexOf('Window player 1')
-    );
-    expect(markup).toContain('>Me<');
+    expect(markup.indexOf('Door')).toBeLessThan(markup.indexOf('Window'));
+    expect(markup).toContain('Teams');
+    expect(markup).toContain('You');
+    // No pickers of its own: no chips, end labels or swap.
+    expect(markup).not.toContain('player 1');
+    expect(markup).not.toContain('Swap teams');
   });
 
-  it('offers "Same players" only when the last line-up fits', () => {
+  it('offers the rematch only when you played the last line-up and it fits', () => {
     const previous = {
-      playersA: [{ leaguePlayerId: 'p1' }, { leaguePlayerId: 'p2' }],
-      playersB: [{ leaguePlayerId: 'p3' }, { leaguePlayerId: 'p4' }],
+      playersA: [{ leaguePlayerId: 'p3' }, { leaguePlayerId: 'p4' }],
+      playersB: [{ leaguePlayerId: 'p2' }, { leaguePlayerId: 'p1' }],
     } as TableMatchResponse;
-    expect(render(2, previous)).toContain('Same players as last game');
-    expect(render(1, previous)).not.toContain('Same players');
+    expect(render(2, previous)).toContain('Rematch');
+    expect(render(1, previous)).not.toContain('Rematch');
   });
 });
 
-describe('chipPlayers', () => {
-  it('lists me first, then recents, skipping placed and unknown players', () => {
-    expect(
-      chipPlayers(players, 'p1', ['p3', 'gone', 'p1', 'p2'], ['p2']).map(
-        (p) => p.id
-      )
-    ).toEqual(['p1', 'p3']);
+describe('rematchFromTable', () => {
+  it('puts you first in team 1, whichever end you played', () => {
+    const previous = {
+      playersA: [{ leaguePlayerId: 'p3' }, { leaguePlayerId: 'p4' }],
+      playersB: [{ leaguePlayerId: 'p2' }, { leaguePlayerId: 'p1' }],
+    } as TableMatchResponse;
+    const rematch = rematchFromTable(previous, 'p1', players, 2);
+    expect(rematch?.team1.map((p) => p.id)).toEqual(['p1', 'p2']);
+    expect(rematch?.team2.map((p) => p.id)).toEqual(['p3', 'p4']);
   });
 
-  it('caps at six', () => {
-    const many = Array.from({ length: 9 }, (_, i) => player(`x${i}`));
-    expect(
-      chipPlayers(
-        many,
-        null,
-        many.map((p) => p.id),
-        []
-      )
-    ).toHaveLength(6);
-  });
-});
-
-describe('slotsFromMatch', () => {
-  it('rejects a line-up with a player outside the league', () => {
+  it("is null when you didn't play or a player is outside the league", () => {
     const previous = {
       playersA: [{ leaguePlayerId: 'p1' }],
       playersB: [{ leaguePlayerId: 'other-league' }],
     } as TableMatchResponse;
-    expect(slotsFromMatch(previous, players, 1)).toBeNull();
+    expect(rematchFromTable(previous, 'p1', players, 1)).toBeNull();
+    expect(rematchFromTable(previous, 'p2', players, 1)).toBeNull();
+  });
+});
+
+describe('team1EndFor', () => {
+  const won = (scoreA: number, scoreB: number) => ({ scoreA, scoreB });
+
+  it('maps "We won" to the winning end and "They won" to the other', () => {
+    expect(team1EndFor(won(10, 7), 'we')).toBe('A');
+    expect(team1EndFor(won(10, 7), 'they')).toBe('B');
+    expect(team1EndFor(won(4, 10), 'we')).toBe('B');
+    expect(team1EndFor(won(4, 10), 'they')).toBe('A');
   });
 
-  it('maps a fitting line-up to league slots', () => {
-    const previous = {
-      playersA: [{ leaguePlayerId: 'p1' }],
-      playersB: [{ leaguePlayerId: 'p2' }],
-    } as TableMatchResponse;
-    expect(slotsFromMatch(previous, players, 1)).toEqual({
-      A: [{ kind: 'league', player: players[0] }],
-      B: [{ kind: 'league', player: players[1] }],
-    });
+  it('asks a tie by end, and drops a choice the score no longer fits', () => {
+    expect(team1EndFor(won(5, 5), 'B')).toBe('B');
+    expect(team1EndFor(won(5, 5), 'we')).toBeNull();
+    expect(team1EndFor(won(10, 7), 'A')).toBeNull();
+    expect(team1EndFor(won(10, 7), null)).toBeNull();
   });
 });
 

@@ -71,7 +71,7 @@ export interface TableOccupancy {
 export interface ShortLinkResponse {
   kind: 'Table' | 'Card';
   /**
-   * Table, by game state: `/<org>/<league>/tables/<id>` (live), `…/submit?table=<id>[&match=<id>]`
+   * Table, by game state: `/<org>/<league>/tables/<id>` (live), `…/submit-table?table=<id>[&match=<id>]`
    * (to claim) or `…/match/<matchId>` (rated).
    * Card: `/<org>/cards?code=<code>`.
    */

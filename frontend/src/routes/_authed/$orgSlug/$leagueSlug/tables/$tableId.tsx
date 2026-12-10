@@ -571,7 +571,7 @@ function TablePage() {
           {claimable.map((m) => (
             <Button key={m.id} variant="outline" asChild>
               <Link
-                to="/$orgSlug/$leagueSlug/submit"
+                to="/$orgSlug/$leagueSlug/submit-table"
                 params={{
                   orgSlug: league.orgSlug,
                   leagueSlug: league.leagueSlug,

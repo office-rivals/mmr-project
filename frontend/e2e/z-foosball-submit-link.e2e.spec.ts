@@ -1,11 +1,14 @@
 // A result typed on Submit that matches a game the goal counters recorded:
 // Submit offers to link it. The seed's Table 2 game (Blue 10–7 Yellow,
 // finished, unclaimed) is that game. Declining submits as typed and leaves
-// it unclaimed; linking claims it. It saves matches and uses up the seeded
-// game, so it runs after the earlier specs (z-).
+// it unclaimed; linking claims it. Only the table-aware copy of Submit
+// (submit-table) does this; the normal Submit never shows table games. It
+// saves matches and uses up the seeded game, so it runs after the earlier
+// specs (z-).
 import { test, expect, type Page } from '@playwright/test';
 
-const SUBMIT_URL = '/test-org/test-league/submit';
+const SUBMIT_URL = '/test-org/test-league/submit-table';
+const NORMAL_SUBMIT_URL = '/test-org/test-league/submit';
 const TABLE_2_GAME = /Table 2: Blue 10–7 Yellow, who played\?/;
 
 async function pickPlayer(page: Page, displayName: string) {
@@ -49,6 +52,39 @@ const leaderboard = (page: Page) =>
   ).toBeVisible();
 
 test.describe.serial('Submit offers to link a table game', () => {
+  test('only the table-aware Submit shows the waiting game', async ({
+    page,
+  }) => {
+    await page.goto(SUBMIT_URL);
+    await expect(page.getByRole('link', { name: TABLE_2_GAME })).toBeVisible();
+
+    await page.goto(NORMAL_SUBMIT_URL);
+    await expect(
+      page.getByRole('heading', { name: 'Submit match' })
+    ).toBeVisible();
+    await expect(page.getByTestId('unclaimed-matches-banner')).toHaveCount(0);
+  });
+
+  test('the normal Submit saves a matching result without asking', async ({
+    page,
+  }) => {
+    await page.goto(NORMAL_SUBMIT_URL);
+    await pickPlayer(page, 'Alice Anderson');
+    await pickPlayer(page, 'Bob Brown');
+    await pickPlayer(page, 'Carol Carter');
+    await pickPlayer(page, 'Dave Davies');
+    // 7–10, the table game's score the other way round: not the very same
+    // result as the next test's, which the API would refuse as a resubmit.
+    await page.getByRole('button', { name: /They won/ }).click();
+    await page.getByRole('button', { name: '7', exact: true }).click();
+    await page.getByRole('button', { name: 'Submit result' }).click();
+    await leaderboard(page);
+
+    // Not linked: the table game still waits for its players.
+    await page.goto(SUBMIT_URL);
+    await expect(page.getByRole('link', { name: TABLE_2_GAME })).toBeVisible();
+  });
+
   test('declining submits the result as typed', async ({ page }) => {
     const offer = await typeTenSeven(page);
     await offer.getByRole('button', { name: 'No, submit as typed' }).click();

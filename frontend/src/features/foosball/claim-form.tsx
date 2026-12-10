@@ -1,12 +1,22 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeftRight } from 'lucide-react';
+import { LoadingOverlay } from '@/components/loading-overlay';
 import { NewPlayerDialog } from '@/components/play/new-player-dialog';
-import { TeamMemberField } from '@/components/play/team-member-field';
+import { ResultPreview } from '@/components/play/result-preview';
+import { StepHeading } from '@/components/play/step-heading';
+import {
+  EMPTY_SLOTS,
+  RematchCard,
+  previewName,
+} from '@/components/play/submit-match-page';
+import { TeamStep } from '@/components/play/team-step';
+import { WinnerStep } from '@/components/play/winner-step';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { readStorage, writeStorage } from '@/lib/storage';
-import { columns, endLabel, scoreOf } from './live';
+import { columns, endLabel, otherEnd, scoreOf } from './live';
+import { claimTeams } from './unclaimed';
 import type { NewPlayerDraft } from '@/components/play/new-player-dialog';
+import type { Rematch, SlotName } from '@/components/play/submit-match-page';
 import type { SlotValue } from '@/components/play/team-member-field';
 import type {
   LeaguePlayerResponse,
@@ -26,13 +36,11 @@ type LineUp = {
   playersB: TablePlayerResponse[];
 };
 
-// Shared with the submit page, so recents follow the player between the two.
+// Shared with the submit page, so "You" and recents follow the player.
+const primaryPlayerKey = (leagueId: string) =>
+  `primaryLeaguePlayerId:${leagueId}`;
 const latestPlayersKey = (leagueId: string) =>
   `latestLeaguePlayerIds:${leagueId}`;
-
-const MAX_CHIPS = 6;
-
-export type Slots = Record<TableEnd, SlotValue[]>;
 
 export function toPlayerRequest(
   value: NonNullable<SlotValue>
@@ -49,58 +57,58 @@ export function toPlayerRequest(
   };
 }
 
-const exclusion = (value: SlotValue) =>
-  value?.kind === 'league'
-    ? `league:${value.player.id}`
-    : value?.kind === 'member'
-      ? `member:${value.member.id}`
-      : null;
-
-/** One-tap picks: you first, then recent players, minus anyone placed. */
-export function chipPlayers(
-  players: LeaguePlayerResponse[],
-  myId: string | null,
-  recentIds: string[],
-  placedIds: string[]
-): LeaguePlayerResponse[] {
-  const ids = [...new Set([myId, ...recentIds])].filter(
-    (id): id is string => !!id && !placedIds.includes(id)
-  );
-  return ids
-    .map((id) => players.find((p) => p.id === id))
-    .filter((p): p is LeaguePlayerResponse => !!p)
-    .slice(0, MAX_CHIPS);
-}
-
 /**
- * The previous game's line-up as slots, or null when it can't be reused: a
- * different team size, or a player who isn't in this league.
+ * The previous game at this table as the submit page's rematch (you first),
+ * or null: you didn't play it, a different team size, or a player who isn't
+ * in this league.
  */
-export function slotsFromMatch(
+export function rematchFromTable(
   previous: LineUp | null,
+  me: string | null,
   players: LeaguePlayerResponse[],
   teamSize: number
-): Slots | null {
-  if (!previous) return null;
-  const end = (side: TablePlayerResponse[]): SlotValue[] | null => {
-    if (side.length !== teamSize) return null;
-    const found = side.map((p) =>
-      players.find((lp) => lp.id === p.leaguePlayerId)
-    );
-    return found.every(Boolean)
-      ? found.map((player) => ({ kind: 'league', player: player! }))
+): Rematch | null {
+  if (!previous || !me) return null;
+  const sides = [previous.playersA, previous.playersB];
+  const mine = sides.find((side) => side.some((p) => p.leaguePlayerId === me));
+  const theirs = sides.find((side) => side !== mine);
+  if (!mine || !theirs) return null;
+  const lineup = (ids: (string | null)[]) => {
+    const found = ids.map((id) => players.find((p) => p.id === id));
+    return found.length === teamSize && found.every((p) => p != null)
+      ? (found as LeaguePlayerResponse[])
       : null;
   };
-  const A = end(previous.playersA);
-  const B = end(previous.playersB);
-  return A && B ? { A, B } : null;
+  const team1 = lineup([
+    me,
+    ...mine.map((p) => p.leaguePlayerId).filter((id) => id !== me),
+  ]);
+  const team2 = lineup(theirs.map((p) => p.leaguePlayerId));
+  return team1 && team2 ? { team1, team2 } : null;
+}
+
+/** "We won" / "They won", or for a tied score the end your team played. */
+export type ClaimChoice = 'we' | 'they' | TableEnd;
+
+/**
+ * The end the form's team 1 ("You") played, from the choice and the table's
+ * score; null until a choice fits the score (a tie is asked by end).
+ */
+export function team1EndFor(
+  match: Pick<TableMatchResponse, 'scoreA' | 'scoreB'>,
+  choice: ClaimChoice | null
+): TableEnd | null {
+  if (match.scoreA === match.scoreB)
+    return choice === 'A' || choice === 'B' ? choice : null;
+  if (choice !== 'we' && choice !== 'they') return null;
+  const winner: TableEnd = match.scoreA > match.scoreB ? 'A' : 'B';
+  return choice === 'we' ? winner : otherEnd(winner);
 }
 
 /**
- * Who played a match the table already scored. Scores come from the goal
- * counters, so this is only "who was on which team". Columns lead with the
- * score (people remember "we won 10–7", not which end is "Red") and sit in
- * the order the scoreboard shows them.
+ * Who played a match the table already scored: the submit page's team step,
+ * then which team you were ("We won" / "They won"), then its preview. The
+ * score comes from the goal counters and is only shown.
  *
  * Mount with `key={leagueId}`: league player ids are league-scoped.
  */
@@ -118,7 +126,7 @@ export function ClaimForm({
 }: {
   table: TableResponse;
   match: TableMatchResponse;
-  /** Last claimed game at this table, for "Same players". */
+  /** Last claimed game at this table, for the rematch card. */
   previousMatch: LineUp | null;
   leagueId: string;
   teamSize: number;
@@ -128,10 +136,11 @@ export function ClaimForm({
   submitting: boolean;
   onSubmit: (request: ClaimTableMatchRequest) => void;
 }) {
-  const empty = () => Array<SlotValue>(teamSize).fill(null);
-  const [slots, setSlots] = useState<Slots>({ A: empty(), B: empty() });
+  const [slots, setSlots] = useState<Record<SlotName, SlotValue>>(EMPTY_SLOTS);
   const [latestPlayerIds, setLatestPlayerIds] = useState<string[]>([]);
-  const [dialogFor, setDialogFor] = useState<[TableEnd, number] | null>(null);
+  // Kept across a refusal: it maps onto the changed score again.
+  const [choice, setChoice] = useState<ClaimChoice | null>(null);
+  const [dialogSlot, setDialogSlot] = useState<SlotName | null>(null);
   const [draft, setDraft] = useState<NewPlayerDraft>({
     displayName: '',
     username: '',
@@ -139,170 +148,205 @@ export function ClaimForm({
     error: '',
   });
 
+  // "You" prefilled as on the submit page; the signed-in player first.
   useEffect(() => {
+    const id =
+      myLeaguePlayerId ?? readStorage('local', primaryPlayerKey(leagueId));
+    const me = players.find((p) => p.id === id);
+    if (me)
+      setSlots((s) => ({
+        ...s,
+        team1_player1: { kind: 'league', player: me },
+      }));
     const stored = readStorage('local', latestPlayersKey(leagueId));
     if (stored) setLatestPlayerIds(stored.split(',').filter(Boolean));
-  }, [leagueId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const setSlot = (end: TableEnd, i: number, value: SlotValue) =>
-    setSlots((s) => ({
-      ...s,
-      [end]: s[end].map((v, j) => (j === i ? value : v)),
-    }));
+  const setSlot = (slot: SlotName, value: SlotValue) =>
+    setSlots((s) => ({ ...s, [slot]: value }));
 
-  const all = [...slots.A, ...slots.B];
-  const exclusions = all.map(exclusion).filter((v): v is string => !!v);
-  const placedIds = all.flatMap((v) =>
-    v?.kind === 'league' ? [v.player.id] : []
+  const team1Slots: SlotName[] =
+    teamSize >= 2 ? ['team1_player1', 'team1_player2'] : ['team1_player1'];
+  const team2Slots: SlotName[] =
+    teamSize >= 2 ? ['team2_player1', 'team2_player2'] : ['team2_player1'];
+  const allFilled = [...team1Slots, ...team2Slots].every(
+    (s) => slots[s] !== null
   );
-  const chips = chipPlayers(
-    players,
+  const rematch = rematchFromTable(
+    previousMatch,
     myLeaguePlayerId,
-    latestPlayerIds,
-    placedIds
+    players,
+    teamSize
   );
-  const sameAsLast = slotsFromMatch(previousMatch, players, teamSize);
-  const complete = all.every((v) => v !== null);
-  const ends = columns(table);
+  const tie = match.scoreA === match.scoreB;
+  const end1 = team1EndFor(match, choice);
   const label = (end: TableEnd) => endLabel(table, end);
-  const score = (end: TableEnd) => scoreOf(match, end);
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!complete || submitting) return;
+    if (!allFilled || !end1 || submitting) return;
+    const ids = [...team1Slots, ...team2Slots].flatMap((s) => {
+      const v = slots[s];
+      return v?.kind === 'league' ? [v.player.id] : [];
+    });
+    if (ids[0]) writeStorage('local', primaryPlayerKey(leagueId), ids[0]);
     writeStorage(
       'local',
       latestPlayersKey(leagueId),
-      [...placedIds, ...latestPlayerIds.filter((id) => !placedIds.includes(id))]
+      [...ids, ...latestPlayerIds.filter((id) => !ids.includes(id))]
         .slice(0, 10)
         .join(',')
     );
-    onSubmit({
-      teams: (['A', 'B'] as const).map((end) => ({
-        end,
-        players: slots[end].map((v) => toPlayerRequest(v!)),
-      })),
-    });
+    const team = (names: SlotName[]) =>
+      names.map((s) => toPlayerRequest(slots[s]!));
+    onSubmit({ teams: claimTeams([team(team1Slots), team(team2Slots)], end1) });
   };
 
   return (
     <>
-      <form onSubmit={submit} className="flex flex-col gap-6">
-        <div className="flex gap-2">
-          {sameAsLast && (
-            <Button
-              type="button"
-              variant="outline"
-              className="flex-1"
-              onClick={() => setSlots(sameAsLast)}
-            >
-              Same players as last game
-            </Button>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            aria-label="Swap teams"
-            onClick={() => setSlots((s) => ({ A: s.B, B: s.A }))}
-          >
-            <ArrowLeftRight className="h-4 w-4" />
-          </Button>
-        </div>
-
-        <div className="flex gap-3">
-          {ends.map((end, endIndex) => {
-            const next = slots[end].indexOf(null);
-            return (
-              <div key={end} className="flex min-w-0 flex-1 flex-col gap-4">
-                <div className="text-center">
-                  <div className="text-5xl font-bold tabular-nums">
-                    {score(end)}
-                  </div>
-                  <div className="text-sm text-muted-foreground">
-                    {label(end)} team
-                  </div>
+      <div className="flex flex-col gap-6">
+        <div
+          className="flex items-center justify-center gap-4 rounded-lg border bg-card p-4"
+          aria-label="Score at the table"
+        >
+          {columns(table).map((end, i) => (
+            <div key={end} className="flex items-center gap-4">
+              {i > 0 && <span className="text-muted-foreground">–</span>}
+              <div className="text-center">
+                <div className="text-4xl font-bold tabular-nums">
+                  {scoreOf(match, end)}
                 </div>
-                {next !== -1 && chips.length > 0 && (
-                  <div className="flex flex-wrap gap-1">
-                    {chips.map((player) => (
-                      <Button
-                        key={player.id}
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() =>
-                          setSlot(end, next, { kind: 'league', player })
-                        }
-                      >
-                        {player.id === myLeaguePlayerId
-                          ? 'Me'
-                          : (player.displayName ?? player.username)}
-                      </Button>
-                    ))}
-                  </div>
-                )}
-                {slots[end].map((value, i) => (
-                  <div
-                    key={i}
-                    className={cn(
-                      'rounded-md',
-                      value === null &&
-                        'outline-1 outline-offset-4 outline-muted-foreground/50 outline-dashed'
-                    )}
-                  >
-                    <TeamMemberField
-                      label={`${label(end)} player ${i + 1}`}
-                      autofocus={
-                        endIndex === 0 && i === 0 && chips.length === 0
-                      }
-                      value={value}
-                      onChange={(v) => setSlot(end, i, v)}
-                      leaguePlayers={players}
-                      orgMembers={members}
-                      latestPlayerIds={latestPlayerIds}
-                      excludeIds={exclusions}
-                      onCreateUser={(suggested) => {
-                        setDraft({
-                          displayName: suggested,
-                          username: '',
-                          email: '',
-                          error: '',
-                        });
-                        setDialogFor([end, i]);
-                      }}
-                    />
-                  </div>
-                ))}
+                <div className="text-sm text-muted-foreground">
+                  {label(end)}
+                </div>
               </div>
-            );
-          })}
+            </div>
+          ))}
         </div>
 
-        <Button type="submit" size="lg" disabled={!complete || submitting}>
-          Save match
-        </Button>
-      </form>
+        {rematch ? (
+          <RematchCard
+            rematch={rematch}
+            disabled={submitting}
+            onUse={() => {
+              const slot = (p?: LeaguePlayerResponse): SlotValue =>
+                p ? { kind: 'league', player: p } : null;
+              setSlots({
+                team1_player1: slot(rematch.team1[0]),
+                team1_player2: slot(rematch.team1[1]),
+                team2_player1: slot(rematch.team2[0]),
+                team2_player2: slot(rematch.team2[1]),
+              });
+            }}
+          />
+        ) : null}
+
+        <form
+          onSubmit={submit}
+          className="flex flex-col gap-8 lg:rounded-xl lg:border lg:bg-card lg:p-8"
+        >
+          <TeamStep
+            teamSize={teamSize}
+            slots={slots}
+            onChange={setSlot}
+            players={players}
+            members={members}
+            latestPlayerIds={latestPlayerIds}
+            onCreateUser={(slot, suggested) => {
+              setDraft({
+                displayName: suggested,
+                username: '',
+                email: '',
+                error: '',
+              });
+              setDialogSlot(slot);
+            }}
+          />
+
+          {allFilled && !tie ? (
+            <WinnerStep
+              step={2}
+              weDisabled={choice === 'we'}
+              theyDisabled={choice === 'they'}
+              onWeWon={() => setChoice('we')}
+              onTheyWon={() => setChoice('they')}
+            />
+          ) : null}
+
+          {allFilled && tie ? (
+            <div id="winner-step" className="flex flex-col gap-4">
+              <StepHeading step={2}>Which team were you?</StepHeading>
+              <ToggleGroup
+                aria-label="Which team were you?"
+                value={choice === 'A' || choice === 'B' ? [choice] : []}
+                onValueChange={([next]) => {
+                  if (next === 'A' || next === 'B') setChoice(next);
+                }}
+              >
+                {columns(table).map((end) => (
+                  <ToggleGroupItem
+                    key={end}
+                    value={end}
+                    className="flex-1 text-lg"
+                  >
+                    We were {label(end)}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </div>
+          ) : null}
+
+          {allFilled && end1 ? (
+            <div id="submit-step" className="flex flex-col gap-4">
+              <StepHeading step={3}>Looks right?</StepHeading>
+              <ResultPreview
+                team1={{
+                  score: scoreOf(match, end1),
+                  names: team1Slots.map((s) => previewName(slots[s])),
+                }}
+                team2={{
+                  score: scoreOf(match, otherEnd(end1)),
+                  names: team2Slots.map((s) => previewName(slots[s])),
+                }}
+              />
+              <Button
+                type="submit"
+                disabled={submitting}
+                className="h-12 text-base font-bold"
+              >
+                Submit result
+              </Button>
+              <p className="text-center text-xs text-muted-foreground">
+                Everyone in the match can flag it if something&apos;s off.
+              </p>
+            </div>
+          ) : null}
+        </form>
+      </div>
 
       <NewPlayerDialog
-        open={dialogFor !== null}
+        open={dialogSlot !== null}
         draft={draft}
         onDraftChange={(patch) => setDraft((d) => ({ ...d, ...patch }))}
-        onOpenChange={(open) => !open && setDialogFor(null)}
+        onOpenChange={(open) => !open && setDialogSlot(null)}
         onSave={() => {
-          if (!dialogFor) return;
+          if (!dialogSlot) return;
           if (draft.displayName.trim() === '') {
             setDraft((d) => ({ ...d, error: 'Display name is required' }));
             return;
           }
-          setSlot(dialogFor[0], dialogFor[1], {
+          setSlot(dialogSlot, {
             kind: 'new',
             displayName: draft.displayName.trim(),
             username: draft.username.trim(),
             email: draft.email.trim(),
           });
-          setDialogFor(null);
+          setDialogSlot(null);
         }}
       />
+
+      <LoadingOverlay isLoading={submitting} message="Uploading match result" />
     </>
   );
 }

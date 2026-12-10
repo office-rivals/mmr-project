@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, createFileRoute } from '@tanstack/react-router';
 import { HttpErrorView } from '@/components/http-error-view';
 import { PageTitle } from '@/components/page-title';
+import { Button } from '@/components/ui/button';
 import { OccupancyBadge } from '@/features/foosball/occupancy';
 import { unclaimedQuery } from '@/features/foosball/unclaimed';
 import { cn } from '@/lib/utils';
@@ -35,7 +36,19 @@ function TablesPage() {
   const stale = isError || isPaused;
   return (
     <div className="flex flex-col gap-4">
-      <PageTitle>Tables</PageTitle>
+      <div className="flex items-center justify-between gap-2">
+        <PageTitle>Tables</PageTitle>
+        {/* The table-aware submit page, while it is rolled out. */}
+        <Button variant="outline" asChild>
+          <Link
+            to="/$orgSlug/$leagueSlug/submit-table"
+            params={{ orgSlug, leagueSlug }}
+            search={{ table: undefined, match: undefined }}
+          >
+            Submit match
+          </Link>
+        </Button>
+      </div>
       {stale && (
         <p className="-mt-2 text-center text-sm" role="status">
           Reconnecting…

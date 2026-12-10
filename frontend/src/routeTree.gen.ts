@@ -36,6 +36,7 @@ import { Route as AuthedOrgSlugLeagueSlugMatchesRouteImport } from './routes/_au
 import { Route as AuthedOrgSlugLeagueSlugMatchmakingRouteImport } from './routes/_authed/$orgSlug/$leagueSlug/matchmaking'
 import { Route as AuthedOrgSlugLeagueSlugStatisticsRouteImport } from './routes/_authed/$orgSlug/$leagueSlug/statistics'
 import { Route as AuthedOrgSlugLeagueSlugSubmitRouteImport } from './routes/_authed/$orgSlug/$leagueSlug/submit'
+import { Route as AuthedOrgSlugLeagueSlugSubmitTableRouteImport } from './routes/_authed/$orgSlug/$leagueSlug/submit-table'
 import { Route as AdminOrgSlugLeaguesIndexRouteImport } from './routes/admin/$orgSlug/leagues/index'
 import { Route as AdminOrgSlugLeaguesLeagueSlugRouteRouteImport } from './routes/admin/$orgSlug/leagues/$leagueSlug/route'
 import { Route as AuthedOrgSlugLeagueSlugActiveMatchIdRouteImport } from './routes/_authed/$orgSlug/$leagueSlug/active-match.$id'
@@ -193,6 +194,12 @@ const AuthedOrgSlugLeagueSlugSubmitRoute =
     path: '/submit',
     getParentRoute: () => AuthedOrgSlugLeagueSlugRouteRoute,
   } as any)
+const AuthedOrgSlugLeagueSlugSubmitTableRoute =
+  AuthedOrgSlugLeagueSlugSubmitTableRouteImport.update({
+    id: '/submit-table',
+    path: '/submit-table',
+    getParentRoute: () => AuthedOrgSlugLeagueSlugRouteRoute,
+  } as any)
 const AdminOrgSlugLeaguesIndexRoute =
   AdminOrgSlugLeaguesIndexRouteImport.update({
     id: '/leagues/',
@@ -305,6 +312,7 @@ export interface FileRoutesByFullPath {
   '/$orgSlug/$leagueSlug/matchmaking': typeof AuthedOrgSlugLeagueSlugMatchmakingRoute
   '/$orgSlug/$leagueSlug/statistics': typeof AuthedOrgSlugLeagueSlugStatisticsRoute
   '/$orgSlug/$leagueSlug/submit': typeof AuthedOrgSlugLeagueSlugSubmitRoute
+  '/$orgSlug/$leagueSlug/submit-table': typeof AuthedOrgSlugLeagueSlugSubmitTableRoute
   '/$orgSlug/$leagueSlug/': typeof AuthedOrgSlugLeagueSlugIndexRoute
   '/admin/$orgSlug/leagues/': typeof AdminOrgSlugLeaguesIndexRoute
   '/$orgSlug/$leagueSlug/active-match/$id': typeof AuthedOrgSlugLeagueSlugActiveMatchIdRoute
@@ -343,6 +351,7 @@ export interface FileRoutesByTo {
   '/$orgSlug/$leagueSlug/matchmaking': typeof AuthedOrgSlugLeagueSlugMatchmakingRoute
   '/$orgSlug/$leagueSlug/statistics': typeof AuthedOrgSlugLeagueSlugStatisticsRoute
   '/$orgSlug/$leagueSlug/submit': typeof AuthedOrgSlugLeagueSlugSubmitRoute
+  '/$orgSlug/$leagueSlug/submit-table': typeof AuthedOrgSlugLeagueSlugSubmitTableRoute
   '/$orgSlug/$leagueSlug': typeof AuthedOrgSlugLeagueSlugIndexRoute
   '/admin/$orgSlug/leagues': typeof AdminOrgSlugLeaguesIndexRoute
   '/$orgSlug/$leagueSlug/active-match/$id': typeof AuthedOrgSlugLeagueSlugActiveMatchIdRoute
@@ -387,6 +396,7 @@ export interface FileRoutesById {
   '/_authed/$orgSlug/$leagueSlug/matchmaking': typeof AuthedOrgSlugLeagueSlugMatchmakingRoute
   '/_authed/$orgSlug/$leagueSlug/statistics': typeof AuthedOrgSlugLeagueSlugStatisticsRoute
   '/_authed/$orgSlug/$leagueSlug/submit': typeof AuthedOrgSlugLeagueSlugSubmitRoute
+  '/_authed/$orgSlug/$leagueSlug/submit-table': typeof AuthedOrgSlugLeagueSlugSubmitTableRoute
   '/_authed/$orgSlug/$leagueSlug/': typeof AuthedOrgSlugLeagueSlugIndexRoute
   '/admin/$orgSlug/leagues/': typeof AdminOrgSlugLeaguesIndexRoute
   '/_authed/$orgSlug/$leagueSlug/active-match/$id': typeof AuthedOrgSlugLeagueSlugActiveMatchIdRoute
@@ -431,6 +441,7 @@ export interface FileRouteTypes {
     | '/$orgSlug/$leagueSlug/matchmaking'
     | '/$orgSlug/$leagueSlug/statistics'
     | '/$orgSlug/$leagueSlug/submit'
+    | '/$orgSlug/$leagueSlug/submit-table'
     | '/$orgSlug/$leagueSlug/'
     | '/admin/$orgSlug/leagues/'
     | '/$orgSlug/$leagueSlug/active-match/$id'
@@ -469,6 +480,7 @@ export interface FileRouteTypes {
     | '/$orgSlug/$leagueSlug/matchmaking'
     | '/$orgSlug/$leagueSlug/statistics'
     | '/$orgSlug/$leagueSlug/submit'
+    | '/$orgSlug/$leagueSlug/submit-table'
     | '/$orgSlug/$leagueSlug'
     | '/admin/$orgSlug/leagues'
     | '/$orgSlug/$leagueSlug/active-match/$id'
@@ -512,6 +524,7 @@ export interface FileRouteTypes {
     | '/_authed/$orgSlug/$leagueSlug/matchmaking'
     | '/_authed/$orgSlug/$leagueSlug/statistics'
     | '/_authed/$orgSlug/$leagueSlug/submit'
+    | '/_authed/$orgSlug/$leagueSlug/submit-table'
     | '/_authed/$orgSlug/$leagueSlug/'
     | '/admin/$orgSlug/leagues/'
     | '/_authed/$orgSlug/$leagueSlug/active-match/$id'
@@ -730,6 +743,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedOrgSlugLeagueSlugSubmitRouteImport
       parentRoute: typeof AuthedOrgSlugLeagueSlugRouteRoute
     }
+    '/_authed/$orgSlug/$leagueSlug/submit-table': {
+      id: '/_authed/$orgSlug/$leagueSlug/submit-table'
+      path: '/submit-table'
+      fullPath: '/$orgSlug/$leagueSlug/submit-table'
+      preLoaderRoute: typeof AuthedOrgSlugLeagueSlugSubmitTableRouteImport
+      parentRoute: typeof AuthedOrgSlugLeagueSlugRouteRoute
+    }
     '/admin/$orgSlug/leagues/': {
       id: '/admin/$orgSlug/leagues/'
       path: '/leagues'
@@ -895,6 +915,7 @@ interface AuthedOrgSlugLeagueSlugRouteRouteChildren {
   AuthedOrgSlugLeagueSlugMatchmakingRoute: typeof AuthedOrgSlugLeagueSlugMatchmakingRoute
   AuthedOrgSlugLeagueSlugStatisticsRoute: typeof AuthedOrgSlugLeagueSlugStatisticsRoute
   AuthedOrgSlugLeagueSlugSubmitRoute: typeof AuthedOrgSlugLeagueSlugSubmitRoute
+  AuthedOrgSlugLeagueSlugSubmitTableRoute: typeof AuthedOrgSlugLeagueSlugSubmitTableRoute
   AuthedOrgSlugLeagueSlugIndexRoute: typeof AuthedOrgSlugLeagueSlugIndexRoute
   AuthedOrgSlugLeagueSlugActiveMatchIdRoute: typeof AuthedOrgSlugLeagueSlugActiveMatchIdRoute
   AuthedOrgSlugLeagueSlugMatchIdRoute: typeof AuthedOrgSlugLeagueSlugMatchIdRoute
@@ -914,6 +935,8 @@ const AuthedOrgSlugLeagueSlugRouteRouteChildren: AuthedOrgSlugLeagueSlugRouteRou
     AuthedOrgSlugLeagueSlugStatisticsRoute:
       AuthedOrgSlugLeagueSlugStatisticsRoute,
     AuthedOrgSlugLeagueSlugSubmitRoute: AuthedOrgSlugLeagueSlugSubmitRoute,
+    AuthedOrgSlugLeagueSlugSubmitTableRoute:
+      AuthedOrgSlugLeagueSlugSubmitTableRoute,
     AuthedOrgSlugLeagueSlugIndexRoute: AuthedOrgSlugLeagueSlugIndexRoute,
     AuthedOrgSlugLeagueSlugActiveMatchIdRoute:
       AuthedOrgSlugLeagueSlugActiveMatchIdRoute,

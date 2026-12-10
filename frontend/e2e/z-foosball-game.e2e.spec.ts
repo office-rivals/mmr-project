@@ -133,15 +133,23 @@ test('a game counted by the goal counters is followed live and saved', async ({
   await expect(finished).toBeVisible();
 
   await finished.click();
-  await expect(page).toHaveURL(new RegExp(`/submit\\?table=${TABLE_2}&match=`));
+  await expect(page).toHaveURL(
+    new RegExp(`/submit-table\\?table=${TABLE_2}&match=`)
+  );
   await expect(
     page.getByRole('heading', { name: 'Who played?' })
   ).toBeVisible();
+  // The submit page's pickers, with you already in Team 1.
+  await expect(page.locator('#team1-step')).toContainText('Test User');
   await pickPlayer(page, 'Alice Anderson');
-  await pickPlayer(page, 'Bob Brown');
   await pickPlayer(page, 'Carol Carter');
   await pickPlayer(page, 'Dave Davies');
-  await page.getByRole('button', { name: 'Save match' }).click();
+  // Which team you were: Yellow won 10, so "We won" puts you at Yellow.
+  await page.getByRole('button', { name: /We won/ }).click();
+  const preview = page.locator('#submit-step');
+  await expect(preview.locator('p').first()).toHaveText('10');
+  await expect(preview).toContainText('tuser');
+  await page.getByRole('button', { name: 'Submit result' }).click();
   await expect(page).toHaveURL(/\/test-org\/test-league$/);
 
   // Saved: the table no longer offers the game for claiming.

@@ -64,7 +64,7 @@ export function UnclaimedMatchesBanner({
       {waiting.map(({ table, match }) => (
         <Link
           key={match.id}
-          to="/$orgSlug/$leagueSlug/submit"
+          to="/$orgSlug/$leagueSlug/submit-table"
           params={{ orgSlug, leagueSlug }}
           search={{ table: table.id, match: match.id }}
           className="rounded-lg border border-primary bg-primary/10 p-3 text-center hover:bg-primary/20"
