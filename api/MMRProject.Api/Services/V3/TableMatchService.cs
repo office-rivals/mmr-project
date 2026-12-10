@@ -105,13 +105,18 @@ public class TableMatchService(
     private static readonly TimeSpan PollRecheck = TimeSpan.FromSeconds(2);
 
     // Goals are attributed by server receipt time. A device's occurred_at (NTP, or null when unsynced) only
-    // marks a goal as queued from an earlier game when it is this much older than where receipt puts it.
+    // marks a goal as queued when it is this much older than its receipt; a clock a few seconds off never does.
     private static readonly TimeSpan OccurredAtTolerance = TimeSpan.FromSeconds(60);
 
-    // A queued goal that fits no game still starts one when it is younger than this and no game is on: a
-    // game's first goal, held up by a Wi-Fi drop or an API restart at kick-off (the counter's retry backoff
-    // alone passes the tolerance above). Older than this, nobody is playing that game any more.
+    // A queued goal that was scored in no finished game still counts when it is younger than this: a game's
+    // first goal, held up by a Wi-Fi drop or an API restart at kick-off (the counter's retry backoff alone
+    // passes the tolerance above). Older than this, nobody is playing that game any more.
     private static readonly TimeSpan LateFirstGoalWindow = TimeSpan.FromMinutes(15);
+
+    // A game that is already on takes such a goal only from this long before its start: the counters retry
+    // with an exponential backoff of 5 s to 5 min, so its kick-off goal can't be further back. Follows the
+    // firmware's backoff ceiling.
+    private static readonly TimeSpan LiveMatchKickOffWindow = TimeSpan.FromMinutes(5);
 
     // A goal counter reports "sleep" after idle_timeout_s without goals or movement. Only close a match
     // on it when the server saw no activity recently either (the other devices may still be busy).
@@ -280,46 +285,33 @@ public class TableMatchService(
 
     /// <summary>
     /// Puts an accepted goal in a match; never drops it. By receipt it belongs to the live match (or opens
-    /// one). Only when occurred_at says it is clearly older (queued while offline) does it go to the
-    /// earlier claimable match it happened in. If none fits and no match is live, a goal only minutes old
-    /// opens the next match, begun when it was scored; any other is kept as an orphan.
+    /// one). Only a queued goal (occurred_at clearly older than its receipt, and before the live match began)
+    /// is placed by when it was scored: in the claimable match that was on then, else as the late first goal
+    /// of the game that is on now or starts with it (<see cref="LateFirstGoalMatchAsync"/>), else as an orphan.
     /// </summary>
     /// <returns>Whether a match changed.</returns>
     private async Task<bool> ApplyGoalAsync(FoosballTable table, TableEnd goalEnd, TableGoal goal, DateTimeOffset now)
     {
         goal.TableId = table.Id;
         goal.ScoringEnd = Opposite(goalEnd);
-        bool ClearlyBefore(DateTimeOffset time) => goal.OccurredAt < time - OccurredAtTolerance;
 
         var current = await CurrentMatchAsync(table.Id);
-        TableMatch? match = null;
-        DateTimeOffset? startAt = null;
-        if (current?.Status == TableMatchStatus.Live)
+        var live = current is { Status: TableMatchStatus.Live } ? current : null;
+        TableMatch? match;
+        if (goal.OccurredAt is { } occurredAt && occurredAt < now - OccurredAtTolerance &&
+            !(occurredAt >= live?.StartedAt))
         {
-            match = ClearlyBefore(current.StartedAt) ? await EarlierMatchAsync(table.Id, goal.OccurredAt!.Value, now) : current;
+            match = await EarlierMatchAsync(table.Id, occurredAt, now)
+                    ?? await LateFirstGoalMatchAsync(table, current, occurredAt, now);
         }
-        else if (!ClearlyBefore(now))
+        else if (live is not null)
         {
-            startAt = now;
+            match = live;
         }
         else
         {
-            var occurredAt = goal.OccurredAt!.Value;
-            match = await EarlierMatchAsync(table.Id, occurredAt, now);
-            // Only a goal scored after every match on the table had ended. An earlier one is a rated or
-            // discarded game's own, or from before the board was cleared, and the match it started would
-            // not be the table's newest.
-            if (match is null && occurredAt > now - LateFirstGoalWindow &&
-                !await dbContext.TableMatches.AnyAsync(m => m.TableId == table.Id && m.EndedAt >= occurredAt))
-            {
-                startAt = occurredAt;
-            }
-        }
-
-        if (startAt is { } at)
-        {
             await ReleaseAbandonedAsync(current);
-            match = StartMatch(table, at);
+            match = StartMatch(table, now);
         }
 
         if (match is null)
@@ -358,7 +350,49 @@ public class TableMatchService(
     }
 
     /// <summary>
-    /// The newest claimable (finished, unsubmitted) match on the table that was on at <paramref name="occurredAt"/>.
+    /// The match a queued goal that was scored in no finished game counts for: the live one, which then
+    /// began when the goal was scored, or a new one that begins then. Null (an orphan) when the goal is too
+    /// old, or a game on the table ended after it was scored: it is then that game's own goal (rated or
+    /// thrown away), or from before it. A live match takes it only as its kick-off goal: not a linked one
+    /// (it began when its teams were made, so a goal from before that is a warm-up shot or from the gap
+    /// after the last game), and not from longer before its start than a counter's retries can span (a
+    /// stray goal, flushed from the queue when its counter woke for this game).
+    /// </summary>
+    private async Task<TableMatch?> LateFirstGoalMatchAsync(FoosballTable table, TableMatch? current,
+        DateTimeOffset occurredAt, DateTimeOffset now)
+    {
+        var live = current is { Status: TableMatchStatus.Live } ? current : null;
+        if (occurredAt <= now - LateFirstGoalWindow ||
+            live is { ActiveMatchId: not null } || occurredAt < live?.StartedAt - LiveMatchKickOffWindow)
+        {
+            return null;
+        }
+
+        var endedSince = await dbContext.TableMatches
+            .Where(m => m.TableId == table.Id && m.EndedAt >= occurredAt)
+            .Select(m => new { m.StartedAt, m.EndedAt })
+            .ToListAsync();
+        // A match that ends as it starts is no game: the board was cleared (ClearBoard) while the goal was
+        // on its way. The game still begins no earlier than that, or it wouldn't be the table's newest match.
+        if (endedSince.Any(m => m.EndedAt > m.StartedAt))
+        {
+            return null;
+        }
+
+        var startedAt = endedSince.Select(m => m.StartedAt).Append(occurredAt).Max();
+        if (live is not null)
+        {
+            live.StartedAt = startedAt;
+            return live;
+        }
+
+        await ReleaseAbandonedAsync(current);
+        return StartMatch(table, startedAt);
+    }
+
+    /// <summary>
+    /// The claimable (finished, unsubmitted) match on the table that was on at <paramref name="occurredAt"/>:
+    /// one that was on at that very moment before one that only began within the tolerance after it.
     /// A game the players ended (a win, or New game) takes nothing scored after that moment: it is the next
     /// game's. One that idled out ended at no moment anyone chose, so its end has the tolerance its start has.
     /// </summary>
@@ -373,7 +407,8 @@ public class TableMatchService(
             .Where(m => m.StartedAt - OccurredAtTolerance <= occurredAt &&
                         (occurredAt <= m.EndedAt ||
                          m.EndedAt > m.LastActivityAt && occurredAt <= m.EndedAt + OccurredAtTolerance))
-            .OrderByDescending(m => m.StartedAt)
+            .OrderByDescending(m => m.StartedAt <= occurredAt && occurredAt <= m.EndedAt)
+            .ThenByDescending(m => m.StartedAt)
             .FirstOrDefaultAsync();
     }
 

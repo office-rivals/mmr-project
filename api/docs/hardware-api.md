@@ -79,25 +79,40 @@ The API serves the table hardware (goal counters and scoreboards) and the app sc
 - **Goal attribution — an accepted goal is never dropped** (deduplicated on `event_id`):
   1. The **server receipt time** decides. A goal goes to the table's live match, or opens a new one.
   2. The device's `occurred_at` (NTP, or null when not yet synced) is only used to spot a **queued**
-     goal: one that is more than **60 s** older than where its receipt would put it, i.e. older than
-     the live match's start, or older than now when no match is live. A queued goal goes to the
-     claimable finished match that was on when it was scored, and that match's score changes. A
-     match is on from 60 s before its start. How long depends on how it ended:
+     goal: one that arrived more than **60 s** after it was scored and, when a match is live, was
+     scored before that match began. Any other goal follows rule 1, so a counter whose clock is a
+     few seconds off never moves a goal to another game.
+  3. A queued goal goes to the claimable finished match that was on when it was scored, and that
+     match's score changes. A match is on from 60 s before its start. How long depends on how it
+     ended:
      - **The players ended it** (a win, or New game on the board or phone): until its end, exactly.
        A goal scored after that is never this game's: it belongs to the next one.
      - **It closed by idling** (the live-match timeout, or a counter's `sleep`): until 60 s after
        its end.
-  3. A queued goal that fits no match **starts the next one** when no match is live, it is younger
-     than **15 min**, and no match on the table ended after it was scored (so it isn't a rated or
-     discarded game's goal). The match starts at the goal's `occurred_at`. This is a game's first
-     goal that got through late: the counter's retry backoff alone is 75 s.
-  4. A goal that still fits nowhere is kept as an **orphan**. That covers a queued goal that is
-     15 min old or more, or that matches no game while another one is live, a goal from an
+
+     When two matches qualify, the one that was on at that very moment wins over one that began up
+     to 60 s later: a won game's queued goal is that game's, not the next one's.
+  4. A queued goal that was scored in no finished match is a game's **first goal that got through
+     late** (the counter's retry backoff alone reaches 75 s, and tops out at 5 min). With no live
+     match it starts one, which began at the goal's `occurred_at`, when it is younger than
+     **15 min**. A live match takes it as its kick-off goal, and its start moves back to the goal's
+     `occurred_at`, so first goals held up at both ends are one game, whichever arrives first. That
+     holds only for a live match that **began with a goal**, and only for a goal scored at most
+     **5 min** before that match's start:
+     - a linked match began when its teams were made, so a goal from before that is a warm-up shot
+       or from the gap after the last game, not its kick-off;
+     - a goal from further back is a stray one, flushed from the queue when its counter woke.
+
+     Starting a match or joining one, no game on the table may have ended after the goal was scored (it would be a
+     rated or discarded game's goal, or from before that game). Clearing the board to the lobby is
+     not a game ending; the match then starts no earlier than that moment.
+  5. A goal that still fits nowhere is kept as an **orphan**. That covers a queued goal that rule 4
+     doesn't take, a goal from an
      unassigned device, and a goal tagged with another table (queued before its
      counter was moved; listed under the table it names). Each orphan is
      logged as a warning (`Orphan goal ...`, exported as an OTel log record) and listed under
      `GET /admin/orphan-goals`.
-  5. A goal counts at the goal its event names (`goal`, `A`/`B` as configured when it was counted),
+  6. A goal counts at the goal its event names (`goal`, `A`/`B` as configured when it was counted),
      so one queued before its counter was moved to the table's other end still scores for the right
      team. Without one, the counter's current end is used.
 - **Scoreboard orientation**: a reader faces the board, so they look towards its end. Players keep
