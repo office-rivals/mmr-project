@@ -330,8 +330,8 @@ public record ShortLinkResponse
     /// <summary>
     /// Table, by the game's state: a rated match → <c>/{org}/{league}/match/{matchId}</c>; live, or linked and
     /// awaiting confirmation → <c>/{org}/{league}/tables/{tableId}</c>; claimable →
-    /// <c>/{org}/{league}/submit?table={tableId}&amp;match={tableMatchId}</c>; else
-    /// <c>/{org}/{league}/submit?table={tableId}</c>. Card: <c>/{orgSlug}/cards?code={code}</c>.
+    /// <c>/{org}/{league}/submit-table?table={tableId}&amp;match={tableMatchId}</c>; else
+    /// <c>/{org}/{league}/submit-table?table={tableId}</c>. Card: <c>/{orgSlug}/cards?code={code}</c>.
     /// </summary>
     [Required] public required string Path { get; init; }
     [Required] public required Guid OrganizationId { get; init; }
