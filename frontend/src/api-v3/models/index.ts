@@ -210,9 +210,8 @@ export interface LeaguePlayerResponse {
   organizationMembershipId: string;
   displayName?: string;
   username?: string;
-  mmr: number;
-  mu: number;
-  sigma: number;
+  /** Null until the player has placed (10 matches in the latest season they played in). */
+  mmr: number | null;
   createdAt: string;
 }
 
@@ -277,7 +276,8 @@ export interface MatchTeamPlayerResponse {
   displayName?: string;
   username?: string;
   index: number;
-  ratingDelta?: number;
+  /** Null until the player has placed in the match's season. */
+  ratingDelta?: number | null;
 }
 
 export interface MatchNeighboursResponse {
@@ -301,9 +301,8 @@ export interface LeaderboardEntryResponse {
   leaguePlayerId: string;
   displayName?: string;
   username?: string;
+  /** Null until the player has placed; rank is then 0. */
   mmr: number | null;
-  mu: number;
-  sigma: number;
   rank: number;
   wins: number;
   losses: number;
@@ -319,8 +318,6 @@ export interface RatingHistoryResponse {
 export interface RatingHistoryEntryResponse {
   matchId: string;
   mmr: number;
-  mu: number;
-  sigma: number;
   delta: number;
   playedAt: string;
   recordedAt: string;

@@ -20,7 +20,14 @@ function useWeek({ matches, me, now }: Omit<SummaryProps, 'showMmr'>) {
     .map((m) => ({ match: m, outcome: matchOutcome(m, me) }))
     .filter((r) => r.outcome != null);
   const wins = recent.filter((r) => r.outcome!.won).length;
-  const mmr = recent.reduce((sum, r) => sum + (r.outcome!.delta ?? 0), 0);
+  const deltas = recent.flatMap((r) =>
+    r.outcome!.delta == null ? [] : [r.outcome!.delta]
+  );
+  // Null rather than 0 when the week's matches carried no change, as while placing.
+  const mmr =
+    recent.length > 0 && deltas.length === 0
+      ? null
+      : deltas.reduce((sum, d) => sum + d, 0);
   return { recent, wins, losses: recent.length - wins, mmr };
 }
 
@@ -48,11 +55,11 @@ export function WeekSummaryCompact(props: SummaryProps) {
         <dd
           className={cn(
             'text-lg font-bold',
-            props.showMmr && mmr > 0 && 'text-green-400',
-            props.showMmr && mmr < 0 && 'text-red-400'
+            props.showMmr && mmr != null && mmr > 0 && 'text-green-400',
+            props.showMmr && mmr != null && mmr < 0 && 'text-red-400'
           )}
         >
-          {props.showMmr ? signed(mmr) : '—'}
+          {props.showMmr && mmr != null ? signed(mmr) : '—'}
         </dd>
       </div>
     </dl>
@@ -106,11 +113,11 @@ export function WeekSummaryCard(props: SummaryProps) {
           <dd
             className={cn(
               'text-2xl font-bold',
-              props.showMmr && mmr > 0 && 'text-green-400',
-              props.showMmr && mmr < 0 && 'text-red-400'
+              props.showMmr && mmr != null && mmr > 0 && 'text-green-400',
+              props.showMmr && mmr != null && mmr < 0 && 'text-red-400'
             )}
           >
-            {props.showMmr ? signed(mmr) : '—'}
+            {props.showMmr && mmr != null ? signed(mmr) : '—'}
           </dd>
         </div>
       </dl>

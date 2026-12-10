@@ -4,6 +4,7 @@ import {
   TOP_PARTNERS,
   bestRatingDay,
   changeSince,
+  chartedPlayers,
   filterByPartners,
   formByPlayer,
   formWins,
@@ -19,9 +20,15 @@ import {
   streakLabel,
   topPercent,
 } from './player-stats';
-import type { MatchResponse } from '@/api-v3';
+import type { LeaderboardEntryResponse, MatchResponse } from '@/api-v3';
 
 let seq = 0;
+function withheld(m: MatchResponse): MatchResponse {
+  for (const team of m.teams)
+    for (const p of team.players) p.ratingDelta = null;
+  return m;
+}
+
 function match(
   winners: string[],
   losers: string[],
@@ -61,6 +68,11 @@ describe('matchOutcome', () => {
     expect(matchOutcome(m, 'a')?.otherTeam.index).toBe(1);
     expect(matchOutcome(m, 'z')).toBeNull();
     expect(matchOutcome(m, null)).toBeNull();
+  });
+
+  it('reports no delta when the API withholds it', () => {
+    const m = withheld(match(['a', 'b'], ['c', 'd']));
+    expect(matchOutcome(m, 'a')).toMatchObject({ won: true, delta: null });
   });
 });
 
@@ -233,6 +245,17 @@ describe('bestRatingDay', () => {
     const best = bestRatingDay(matches, 'a', (at) => at.slice(0, 10));
     expect(best).toMatchObject({ key: '2026-01-02', delta: 17 });
   });
+
+  it('ignores matches whose change is hidden', () => {
+    const day = (at: string) => at.slice(0, 10);
+    const hidden = withheld(match(['a'], ['b'], '2026-01-01T12:00:00Z', 40));
+    expect(bestRatingDay([hidden], 'a', day)).toBeNull();
+    const shown = match(['a'], ['b'], '2026-01-02T12:00:00Z', 12);
+    expect(bestRatingDay([hidden, shown], 'a', day)).toMatchObject({
+      key: '2026-01-02',
+      delta: 12,
+    });
+  });
 });
 
 describe('topPercent', () => {
@@ -266,6 +289,38 @@ describe('changeSince', () => {
     for (const team of m.teams)
       for (const p of team.players) p.ratingDelta = undefined;
     expect(changeSince([m], 0).get('a')).toEqual({ delta: null, games: 1 });
+  });
+
+  it('counts a match whose change the API withheld as played, without a delta', () => {
+    const m = withheld(match(['a'], ['b'], '2026-01-08T12:00:00Z'));
+    expect(changeSince([m], 0).get('a')).toEqual({ delta: null, games: 1 });
+  });
+});
+
+describe('chartedPlayers', () => {
+  const entry = (id: string, mmr: number | null): LeaderboardEntryResponse => ({
+    leaguePlayerId: id,
+    mmr,
+    rank: 0,
+    wins: 0,
+    losses: 0,
+    winningStreak: 0,
+    losingStreak: 0,
+  });
+
+  it('charts ranked players only', () => {
+    const entries = Array.from({ length: 12 }, (_, i) =>
+      entry(`p${i}`, i % 4 === 1 ? null : 1500 - i)
+    );
+    const charted = chartedPlayers(entries).map((e) => e.leaguePlayerId);
+    expect(charted).toHaveLength(9);
+    expect(charted).not.toContain('p1');
+    expect(charted).toContain('p11');
+    expect(chartedPlayers(entries, 3).map((e) => e.leaguePlayerId)).toEqual([
+      'p0',
+      'p2',
+      'p3',
+    ]);
   });
 });
 

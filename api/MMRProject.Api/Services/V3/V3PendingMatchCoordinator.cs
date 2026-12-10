@@ -151,7 +151,9 @@ public class V3PendingMatchCoordinator(
             LeagueId = leagueId,
             Status = AcceptanceStatus.Pending,
             ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(31),
-            Teams = TeamBalancer.Balance(players, orgId, leagueId),
+            Teams = TeamBalancer.ToPendingMatchTeams(
+                TeamBalancer.Balance(players, Random.Shared).Select(t => t.Select(p => p.Id).ToList()).ToList(),
+                orgId, leagueId),
             Acceptances = players.Select(p => new PendingMatchAcceptance
             {
                 PendingMatchId = default,

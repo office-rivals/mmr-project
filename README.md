@@ -14,7 +14,6 @@ Setup, configuration and feature docs live at
 ```
 /
 ├── frontend/           # React and TanStack Start web application
-├── frontend-legacy/    # Legacy SvelteKit app, replaced by frontend/
 ├── api/                # ASP.NET Core API service
 ├── mmr-api/            # Go MMR calculation service
 ├── local-dev/          # .NET Aspire AppHost (one-command local stack)
@@ -217,7 +216,6 @@ The `slug` becomes the organization URL segment, for example
 - Built with TypeScript and TailwindCSS
 - Hand-maintained typed client for the v3 API in `src/api-v3`
 - Protected routes under `routes/_authed/`
-- The previous SvelteKit app lives in `frontend-legacy/` and is no longer deployed
 
 ### API (ASP.NET Core)
 

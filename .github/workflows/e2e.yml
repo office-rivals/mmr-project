@@ -3,14 +3,6 @@ name: E2E
 # Manual run only — kicked off before a release. NOT triggered by PR or push.
 on:
   workflow_dispatch:
-    inputs:
-      target:
-        description: Frontend verification target
-        type: choice
-        default: frontend
-        options:
-          - frontend
-          - frontend-legacy
 
 permissions:
   contents: read
@@ -34,25 +26,17 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version-file: ${{ inputs.target == 'frontend' && 'frontend/.nvmrc' || '.nvmrc' }}
+          node-version-file: frontend/.nvmrc
           cache: npm
-          cache-dependency-path: ${{ inputs.target }}/package-lock.json
+          cache-dependency-path: frontend/package-lock.json
 
-      # Each app owns its suite and its Playwright install.
       - name: Install deps
-        working-directory: ./${{ inputs.target }}
+        working-directory: ./frontend
         run: npm ci
 
       - name: Install Playwright browsers
-        working-directory: ./${{ inputs.target }}
-        env:
-          E2E_TARGET: ${{ inputs.target }}
-        run: |
-          if [ "$E2E_TARGET" = "frontend" ]; then
-            npx playwright install --with-deps chromium webkit firefox
-          else
-            npx playwright install --with-deps chromium
-          fi
+        working-directory: ./frontend
+        run: npx playwright install --with-deps chromium webkit firefox
 
       # Bring the e2e Postgres up explicitly so it's already accepting
       # connections by the time Playwright launches the .NET API (which
@@ -67,7 +51,7 @@ jobs:
             pg_isready -h localhost -p 5433 -U postgres && break || sleep 1
           done
 
-      # `npm run e2e` is fully self-contained: the target's playwright.config.ts
+      # `npm run e2e` is fully self-contained: `frontend/playwright.config.ts`
       # uses `global-services.setup.ts` to bring up the dedicated e2e Postgres
       # via docker-compose (port 5433) and Playwright's webServer block starts
       # mmr-api (8090), .NET API (8091) and the app (5180) on isolated ports.
@@ -75,7 +59,7 @@ jobs:
       # All this CI step has to do is supply the secrets that those child
       # processes need — Playwright merges them into each webServer env.
       - name: Run Playwright
-        working-directory: ./${{ inputs.target }}
+        working-directory: ./frontend
         env:
           # Test user (sign-in via Clerk hosted UI)
           E2E_USER_EMAIL: ${{ secrets.E2E_USER_EMAIL }}
@@ -92,29 +76,25 @@ jobs:
           Migration__Enabled: "true"
 
           # Frontend Clerk wiring
-          PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.E2E_CLERK_PUBLISHABLE_KEY }}
           CLERK_PUBLISHABLE_KEY: ${{ secrets.E2E_CLERK_PUBLISHABLE_KEY }}
           CLERK_SECRET_KEY: ${{ secrets.E2E_CLERK_SECRET_KEY }}
-          E2E_TARGET: ${{ inputs.target }}
         run: |
           npm run e2e
-          if [ "$E2E_TARGET" = "frontend" ]; then
-            npm run build
-            npm run e2e:production
-            npm run e2e:regressions
-          fi
+          npm run build
+          npm run e2e:production
+          npm run e2e:regressions
 
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: playwright-report
-          path: ${{ inputs.target }}/playwright-report
+          path: frontend/playwright-report
           retention-days: 14
       - name: Upload Playwright traces
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: playwright-test-results
-          path: ${{ inputs.target }}/test-results
+          path: frontend/test-results
           retention-days: 14

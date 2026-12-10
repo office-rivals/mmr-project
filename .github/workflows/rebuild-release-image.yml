@@ -12,7 +12,6 @@ on:
         type: choice
         options:
           - frontend
-          - frontend-legacy
           - api
           - mmr-api
       version:
