@@ -61,7 +61,7 @@ public partial class PlacementEndpointGuardTests(PostgresFixture postgres) : Int
         var routes = GetRoutes();
         Assert.NotEmpty(routes);
 
-        // Writes, each answer scanned. X ends on 4 + 2 matches in season two, still placing.
+        // Writes, each answer scanned. X ends on 4 + 3 matches in season two, still placing.
         AuthenticateAs("p2");
         var submitResponse = await Client.PostAsJsonAsync(
             $"{seed.LeaguePath}/matches",
@@ -78,6 +78,9 @@ public partial class PlacementEndpointGuardTests(PostgresFixture postgres) : Int
         await ForbidAndRemarkXAsync(seed);
         await ScanAsync("PATCH matches/{matchId}", "p2", updateResponse);
 
+        // A game on a foosball table, 10–0, claimed with X in it.
+        var claimed = await ClaimTableGameAsync(seed);
+
         // A pending match: X, P1, P2 and P3 queue.
         foreach (var caller in new[] { "x", "p1", "p2", "p3" })
         {
@@ -90,7 +93,7 @@ public partial class PlacementEndpointGuardTests(PostgresFixture postgres) : Int
         var queueStatus = (await ReadJsonAsync<QueueStatusResponse>(await Client.GetAsync($"{seed.LeaguePath}/queue")))!;
         var pendingMatchId = Assert.IsType<PendingMatchResponse>(queueStatus.PendingMatch).Id;
 
-        var values = RouteValues(seed, pendingMatchId);
+        var values = RouteValues(seed, pendingMatchId, claimed);
         await WalkAsync(routes, values, "pending match");
 
         foreach (var caller in new[] { "x", "p1", "p2", "p3" })
@@ -100,12 +103,19 @@ public partial class PlacementEndpointGuardTests(PostgresFixture postgres) : Int
             Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
         }
 
-        await WalkAsync(routes, values, "active match");
-
         AuthenticateAs("x");
         var activeMatches = (await ReadJsonAsync<List<ActiveMatchResponse>>(
             await Client.GetAsync($"{seed.LeaguePath}/active-matches")))!;
         var activeMatchId = Assert.Single(activeMatches).Id;
+        // On the table too, so its scoreboard shows X.
+        var linkResponse = await Client.PostAsJsonAsync($"{seed.LeaguePath}/active-matches/{activeMatchId}/link-table",
+            new LinkTableRequest { TableId = seed.TableId });
+        Assert.Equal(HttpStatusCode.OK, linkResponse.StatusCode);
+        await ScanAsync("POST active-matches/{activeMatchId}/link-table", "x", linkResponse);
+
+        await WalkAsync(routes, values, "active match");
+
+        AuthenticateAs("x");
         var resultResponse = await Client.PostAsJsonAsync(
             $"{seed.LeaguePath}/active-matches/{activeMatchId}/submit",
             new SubmitActiveMatchResultRequest
@@ -174,7 +184,84 @@ public partial class PlacementEndpointGuardTests(PostgresFixture postgres) : Int
         Guid X, Guid P1, Guid P2, Guid P3, Guid P4,
         Guid SeasonOne, Guid SeasonTwo,
         Guid SeasonOneXMatch, Guid SeasonTwoXMatch,
-        Guid FlagId, string InviteCode);
+        Guid FlagId, string InviteCode,
+        Guid TableId, string TableCode);
+
+    private const string ScoreboardId = "fb-0000000000aa";
+    private const string GoalCounterId = "fb-0000000000bb";
+    private static readonly string DeviceSecret = new('a', 64);
+
+    private static HttpRequestMessage DeviceRequest(HttpMethod method, string path, string deviceId, string? token = null)
+    {
+        var request = new HttpRequestMessage(method, path);
+        request.Headers.Add("X-Device-Id", deviceId);
+        request.Headers.TryAddWithoutValidation("Authorization", $"Device {DeviceSecret}");
+        if (token != null)
+            request.Headers.Add("X-Enrolment-Token", token);
+        return request;
+    }
+
+    /// <summary>A foosball table with a scoreboard at end A and a goal counter in end A's goal.</summary>
+    private async Task<TableResponse> SeedTableAsync(Guid orgId, Guid leagueId)
+    {
+        AuthenticateAs("p1");
+        var admin = $"api/v3/organizations/{orgId}/admin";
+        var token = (await ReadJsonAsync<EnrolmentTokenResponse>(
+            await Client.PostAsync($"{admin}/device-enrolment-token", null)))!.Token;
+        var created = await Client.PostAsJsonAsync($"{admin}/tables",
+            new UpsertTableRequest { Name = "Table 1", LeagueId = leagueId });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var table = (await ReadJsonAsync<TableResponse>(created))!;
+
+        foreach (var (id, role) in new[] { (ScoreboardId, DeviceRole.Scoreboard), (GoalCounterId, DeviceRole.Goal) })
+        {
+            // The first request enrols the device.
+            await Client.SendAsync(DeviceRequest(HttpMethod.Get, $"api/v3/hardware/devices/{id}/config", id, token));
+            var assigned = await Client.PutAsJsonAsync($"{admin}/devices/{id}",
+                new AssignDeviceRequest { Role = role, TableId = table.Id, End = TableEnd.A });
+            Assert.Equal(HttpStatusCode.OK, assigned.StatusCode);
+        }
+        return table;
+    }
+
+    private async Task<(Guid TableMatchId, Guid MatchId)> ClaimTableGameAsync(Seed seed)
+    {
+        for (var seq = 1; seq <= 10; seq++)
+        {
+            var goal = DeviceRequest(HttpMethod.Post, "api/v3/hardware/goal-events", GoalCounterId);
+            goal.Content = JsonContent.Create(new
+            {
+                event_id = $"{GoalCounterId}-0000beef-{seq}",
+                device_id = GoalCounterId,
+                seq,
+                occurred_at = DateTimeOffset.UtcNow,
+                uptime_ms = 1000 * seq,
+                table_id = seed.TableId.ToString(),
+                goal = "A",
+                battery_mv = 3900,
+                firmware_version = "0.1.0",
+            });
+            Assert.Equal(HttpStatusCode.Created, (await Client.SendAsync(goal)).StatusCode);
+        }
+
+        AuthenticateAs("p2");
+        var waiting = (await ReadJsonAsync<List<TableMatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{seed.OrgId}/table-matches")))!;
+        var tableMatchId = Assert.Single(waiting).Id;
+        var response = await Client.PostAsJsonAsync($"{seed.LeaguePath}/table-matches/{tableMatchId}/claim",
+            new ClaimTableMatchRequest
+            {
+                Teams =
+                [
+                    new ClaimTableMatchTeamRequest { End = TableEnd.A, Players = [seed.X, seed.P3] },
+                    new ClaimTableMatchTeamRequest { End = TableEnd.B, Players = [seed.P2, seed.P4] },
+                ],
+            });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await ForbidAndRemarkXAsync(seed);
+        await ScanAsync("POST table-matches/{tableMatchId}/claim", "p2", response);
+        return (tableMatchId, (await ReadJsonAsync<MatchResponse>(response))!.Id);
+    }
 
     private async Task<Seed> SeedAsync()
     {
@@ -210,13 +297,15 @@ public partial class PlacementEndpointGuardTests(PostgresFixture postgres) : Int
         var invite = (await ReadJsonAsync<InviteLinkResponse>(inviteResponse))!;
 
         await MarkRatingsAsync(x.Id, p1.Id, seasonTwo.Id);
+        var table = await SeedTableAsync(org.Id, league.Id);
 
         return new Seed(
             org.Id, league.Id, leaguePath,
             x.Id, p1.Id, p2.Id, p3.Id, p4.Id,
             seasonOne.Id, seasonTwo.Id,
             seasonOneXMatches[0], seasonTwoXMatches[0],
-            flag.Id, invite.Code);
+            flag.Id, invite.Code,
+            table.Id, table.ShortCode);
     }
 
     // Each with a different teammate or score, or the duplicate-submission guard rejects it.
@@ -371,17 +460,21 @@ public partial class PlacementEndpointGuardTests(PostgresFixture postgres) : Int
         Dictionary<string, string[]> Route,
         Dictionary<string, string?[]> Query);
 
-    private static Values RouteValues(Seed seed, Guid pendingMatchId) => new(
+    private static Values RouteValues(
+        Seed seed, Guid pendingMatchId, (Guid TableMatchId, Guid MatchId) claimed) => new(
         new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
             ["orgId"] = [seed.OrgId.ToString()],
             ["leagueId"] = [seed.LeagueId.ToString()],
             ["playerId"] = [seed.X.ToString(), seed.P1.ToString()],
             ["leaguePlayerId"] = [seed.X.ToString(), seed.P1.ToString()],
-            ["matchId"] = [seed.SeasonTwoXMatch.ToString(), seed.SeasonOneXMatch.ToString()],
+            ["matchId"] = [seed.SeasonTwoXMatch.ToString(), seed.SeasonOneXMatch.ToString(), claimed.MatchId.ToString()],
             ["pendingMatchId"] = [pendingMatchId.ToString()],
             ["flagId"] = [seed.FlagId.ToString()],
-            ["code"] = [seed.InviteCode],
+            ["code"] = [seed.InviteCode, seed.TableCode],
+            ["tableId"] = [seed.TableId.ToString()],
+            ["tableMatchId"] = [claimed.TableMatchId.ToString()],
+            ["deviceId"] = [ScoreboardId, GoalCounterId],
         },
         new Dictionary<string, string?[]>(StringComparer.OrdinalIgnoreCase)
         {
@@ -390,6 +483,13 @@ public partial class PlacementEndpointGuardTests(PostgresFixture postgres) : Int
             ["limit"] = [null, "1000"],
             ["offset"] = [null],
             ["status"] = [null],
+            ["tableId"] = [null, seed.TableId.ToString()],
+            ["membershipId"] = [null],
+            ["since"] = [null],
+            ["wait"] = [null],
+            ["from"] = [null],
+            ["to"] = [null],
+            ["tz"] = [null],
         });
 
     private async Task WalkAsync(List<Route> routes, Values values, string state)
@@ -401,7 +501,11 @@ public partial class PlacementEndpointGuardTests(PostgresFixture postgres) : Int
                 foreach (var (caller, _) in Callers)
                 {
                     AuthenticateAs(caller);
-                    var response = await Client.GetAsync(path);
+                    // The devices' own endpoints answer the device, whoever the caller is.
+                    var device = DeviceId().Match(path);
+                    var response = device.Success
+                        ? await Client.SendAsync(DeviceRequest(HttpMethod.Get, path, device.Groups[1].Value))
+                        : await Client.GetAsync(path);
                     if (!response.IsSuccessStatusCode)
                         continue;
 
@@ -433,6 +537,9 @@ public partial class PlacementEndpointGuardTests(PostgresFixture postgres) : Int
         var queryList = queries.ToList();
         return paths.SelectMany(p => queryList.Select(q => q.Count == 0 ? p : $"{p}?{string.Join('&', q)}"));
     }
+
+    [GeneratedRegex("^/?api/v3/hardware/devices/([^/]+)/")]
+    private static partial Regex DeviceId();
 
     private static Regex RouteToken(string name) =>
         new($@"\{{{Regex.Escape(name)}(:[^}}]*)?\}}", RegexOptions.IgnoreCase);

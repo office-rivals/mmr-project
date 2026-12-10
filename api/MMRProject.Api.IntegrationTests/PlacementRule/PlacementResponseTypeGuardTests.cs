@@ -37,10 +37,14 @@ public partial class PlacementResponseTypeGuardTests(PostgresFixture postgres) :
     };
 
     // The writes whose answers PlacementEndpointGuardTests scans.
-    private static readonly HashSet<string> WalkedWrites = ["SubmitMatch", "UpdateMatch", "SubmitResult", "JoinLeague"];
+    private static readonly HashSet<string> WalkedWrites = ["SubmitMatch", "UpdateMatch", "SubmitResult", "JoinLeague", "Claim"];
 
     // Internal to the rating calculator: no v3 response carries them, placing or not.
     private static readonly HashSet<string> InternalWords = ["Mu", "Sigma"];
+
+    // Not a rating: a setting of the goal counter's light beam, in µA.
+    private static readonly HashSet<(Type Type, string Property)> NotRatings =
+        [(typeof(BeamConfig), nameof(BeamConfig.DeadDeltaUa))];
 
     private static readonly HashSet<string> RatingWords =
     [
@@ -65,7 +69,7 @@ public partial class PlacementResponseTypeGuardTests(PostgresFixture postgres) :
                     continue;
                 }
 
-                if (!LooksLikeARating(property.Name))
+                if (!LooksLikeARating(property.Name) || NotRatings.Contains((type, property.Name)))
                     continue;
 
                 if (!Reviewed.TryGetValue((type, property.Name), out var hiding))
