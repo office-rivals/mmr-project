@@ -10,13 +10,26 @@ import {
   type DatePresentation,
 } from '@/lib/utils';
 
-function createFormatters(presentation?: DatePresentation) {
+export function createFormatters(presentation?: DatePresentation) {
   return {
     formatDate: (
       value: string | null | undefined,
       fallback = '—',
       options?: Intl.DateTimeFormatOptions
     ) => formatDate(value, fallback, options, presentation),
+    /**
+     * A calendar date (`yyyy-MM-dd`), which is the same day everywhere: it
+     * parses as UTC midnight, so it's formatted in UTC, never the viewer's zone.
+     */
+    formatCalendarDate: (
+      value: string | null | undefined,
+      fallback = '—',
+      options?: Intl.DateTimeFormatOptions
+    ) =>
+      formatDate(value, fallback, options, {
+        ...presentation,
+        timeZone: 'UTC',
+      }),
     formatDateTime: (value: string | null | undefined) =>
       formatDateTime(value, presentation),
     formatTime: (value: string) =>
