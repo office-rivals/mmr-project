@@ -10,13 +10,6 @@ updates:
       opentelemetry:
         patterns:
           - "go.opentelemetry.io/*"
-  - package-ecosystem: "npm"
-    directory: "/frontend-legacy"
-    schedule:
-      interval: "weekly"
-    # The legacy SvelteKit app is no longer deployed: security updates only.
-    # They have their own limit, so they still arrive.
-    open-pull-requests-limit: 0
   - package-ecosystem: "docker"
     directory: "/frontend"
     schedule:

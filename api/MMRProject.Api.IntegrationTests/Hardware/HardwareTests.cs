@@ -2011,10 +2011,11 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         var teams = await ReadDeviceJson<ScoreboardStateResponse>(
             await PostAction(board, t, new { type = "generate_teams", expected_version = unknown.Version }));
-        // Snake draft by MMR (P4 highest): P4 + P1 against P3 + P2; team 0 at end A, the board's left.
-        Assert.Equal(["P4", "P1"], teams.Match!.Left.Players.Select(p => p.Name));
-        Assert.Equal(["P3", "P2"], teams.Match.Right.Players.Select(p => p.Name));
-        Assert.Equal(full.Players.Single(p => p.Name == "P4").Color, teams.Match.Left.Players[0].Color);
+        // Snake draft by MMR (P4 highest): P4 + P1 against P3 + P2, listed in random order.
+        Assert.Equal(["P1,P4", "P2,P3"], new[] { teams.Match!.Left, teams.Match.Right }
+            .Select(side => string.Join(",", side.Players.Select(p => p.Name).Order())).Order());
+        Assert.All(teams.Match.Left.Players,
+            p => Assert.Equal(full.Players.Single(f => f.Name == p.Name).Color, p.Color));
         Assert.Equal((false, null), (teams.Roster!.CanGenerate, teams.Roster.Link));
         Assert.True(teams.Match.CanSwap);
         Assert.Equal(HttpStatusCode.UnprocessableEntity,
@@ -2108,7 +2109,7 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         var (t, board, goalA, cards) = await SetupLobbyAsync();
         var players = await FillLobbyAsync(board, t, cards[..4]);
         var teams = await GenerateAsync(board, t);
-        var p2 = teams.Match!.Right.Players.Single(p => p.Name == "P2").Id;
+        var p2 = teams.Match!.Left.Players.Concat(teams.Match.Right.Players).Single(p => p.Name == "P2").Id;
 
         var dissolved = await ReadDeviceJson<ScoreboardStateResponse>(
             await PostAction(board, t, new { type = "remove_player", expected_version = teams.Version, player_id = p2 }));
@@ -2122,8 +2123,8 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         var discarded = await ReadDeviceJson<ScoreboardStateResponse>(await PostAction(board, t,
             new { type = "new_game", expected_version = (await GetBoard(board, t)).Version, save = false }));
         Assert.Equal((0, 0), (discarded.Match!.Left.Score, discarded.Match.Right.Score));
-        Assert.Equal(["P4", "P1"], discarded.Match.Left.Players.Select(p => p.Name));
-        Assert.Equal((TeamsMode.Fair, TeamsMode.Fair), (teams.Match!.TeamsMode, discarded.Match.TeamsMode));
+        Assert.Equal(teams.Match!.Left.Players.Select(p => p.Name), discarded.Match.Left.Players.Select(p => p.Name));
+        Assert.Equal((TeamsMode.Fair, TeamsMode.Fair), (teams.Match.TeamsMode, discarded.Match.TeamsMode));
         Assert.NotNull(discarded.Roster);
 
         for (var seq = 2; seq < 12; seq++)
@@ -2137,8 +2138,8 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         var rematch = await ReadDeviceJson<ScoreboardStateResponse>(await PostAction(board, t,
             new { type = "new_game", expected_version = finished.Version, save = true }));
         Assert.Equal(("live", 0, 0), (rematch.Match!.Status, rematch.Match.Left.Score, rematch.Match.Right.Score));
-        Assert.Equal(["P4", "P1"], rematch.Match.Left.Players.Select(p => p.Name));
-        Assert.Equal(["P3", "P2"], rematch.Match.Right.Players.Select(p => p.Name));
+        Assert.Equal(teams.Match.Left.Players.Select(p => p.Name), rematch.Match.Left.Players.Select(p => p.Name));
+        Assert.Equal(teams.Match.Right.Players.Select(p => p.Name), rematch.Match.Right.Players.Select(p => p.Name));
         Assert.Equal(TeamsMode.Fair, rematch.Match.TeamsMode);
         Assert.Equal(players.OrderBy(p => p.Name).Select(p => p.Color),
             rematch.Roster!.Players.OrderBy(p => p.Name).Select(p => p.Color));
@@ -2296,8 +2297,8 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         var goalB = await ClaimAsync(t, DeviceRole.Goal, TableEnd.B);
         await FillLobbyAsync(board, t, cards[..4]);
         var teams = await GenerateAsync(board, t);
-        Guid Id(string name) => Guid.Parse(teams.Match!.Left.Players.Concat(teams.Match.Right.Players).Single(p => p.Name == name).Id);
-        var (p3, p2) = (Id("P3"), Id("P2")); // team 1 (end B); team 0 (end A) is P4 + P1
+        var team1 = teams.Match!.Right.Players; // end B: the board sits at end A
+        var (p3, p2) = (Guid.Parse(team1[0].Id), Guid.Parse(team1[1].Id));
 
         // 2:10 for team 1, goals 4 s apart by the devices' clocks.
         var start = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(50);
@@ -2329,8 +2330,8 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         // P2 (team 1) on a team-0 goal: an own goal; the score doesn't change.
         var own = (await ReadJsonAsync<MatchGoalResponse>(await Put(url, goals.Goals[0].Id, p2)))!;
         Assert.Equal((true, 0, 1, 0), (own.OwnGoal, own.TeamIndex, own.ScoreA, own.ScoreB));
-        // 10 of 12 known; P3 +7 − ½ = 6.5 beats P2 +2 − 1 − ½.
-        Assert.Equal("P3", (await GetBoard(board, t)).Match!.Summary!.MvpName);
+        // 10 of 12 known; p3 +7 − ½ = 6.5 beats p2 +2 − 1 − ½.
+        Assert.Equal(team1[0].Name, (await GetBoard(board, t)).Match!.Summary!.MvpName);
 
         Assert.Equal(HttpStatusCode.BadRequest, (await Put(url, goals.Goals[1].Id, Guid.NewGuid())).StatusCode);
         AuthenticateAs("p5");

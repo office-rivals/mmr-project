@@ -62,9 +62,34 @@ The API:
 The MMR API:
 
 - **Traces and metrics**: incoming HTTP requests, through the `otelgin` middleware. Requests to `/health` are left out.
-- **Logs**: all `slog` records, through the `otelslog` bridge. This includes one `http.request` record per request from the access-log middleware, which skips `/health` and `/swagger`.
+- **Logs**: all `slog` records, through the `otelslog` bridge. This includes one `http.request` record per request from the access-log middleware, which skips `/health` and `/swagger`, and one `mmr calculation` record per calculation (described below).
 
 Both services propagate W3C trace context. When both export to the same backend, a request that makes the API call the MMR API shows up as a single trace.
+
+### The `mmr calculation` record
+
+The MMR API writes one `mmr calculation` record for each calculation: one per request to `/api/v1/mmr-calculation`, and one per match in a request to `/api/v1/mmr-calculation/batch`. Every value is a separate number or boolean field, so you can filter and aggregate on it in your log backend.
+
+| Field | Meaning |
+| --- | --- |
+| `team1.score`, `team2.score` | The scores sent for each team. |
+| `players` | The number of players in the match. |
+| `batch.index` | The match's position in a batch request, from 0. Only on batch requests. |
+| `max_abs_mmr_change` | The largest MMR change of any player in the match, as a positive number. |
+
+Each player also has a set of fields that starts with `player.<n>.`, where `<n>` numbers the players from 1 in request order, team 1 first:
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `team` | The player id the caller sent, and the player's team (1 or 2). |
+| `mu_in`, `sigma_in` | The rating the caller sent. Absent when the caller sent none. |
+| `prev_season` | Whether the caller marked the rating as being from a previous season. |
+| `carried` | In a batch, whether the player played an earlier match in the same request. The calculation then starts from that match's result instead of the rating that was sent. |
+| `mu_eff`, `sigma_eff`, `mmr_eff` | The rating the calculation started from, after the season soft reset or the batch carry-over. |
+| `mu_out`, `sigma_out`, `mmr_out` | The rating the calculation returned. |
+| `mmr_change` | `mmr_out` minus `mmr_eff`. A season soft reset is not counted as a change. |
+
+The player ids are only the ones the caller sent: the API numbers the players of each request from 1, so an id does not identify a player on its own. To find the API request a record belongs to, use the record's trace id.
 
 ## Turning telemetry off
 

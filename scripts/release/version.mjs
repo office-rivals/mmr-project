@@ -25,8 +25,7 @@ export function syncPackageLockVersion(packageJsonPath, version) {
 }
 
 export function alignedMajorVersions(versions) {
-  return new Set(versions.filter(({ independentMajor }) => !independentMajor)
-    .map(({ version }) => version.split(".")[0]));
+  return new Set(versions.map(({ version }) => version.split(".")[0]));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -50,7 +49,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const packageJson = JSON.parse(fs.readFileSync(component.packageJsonPath, "utf8"));
     component.sync?.(packageJson.version);
     syncPackageLockVersion(component.packageJsonPath, packageJson.version);
-    return { name: component.name, version: packageJson.version, independentMajor: component.independentMajor };
+    return { name: component.name, version: packageJson.version };
   });
 
   const majors = alignedMajorVersions(versions);

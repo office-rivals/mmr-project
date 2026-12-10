@@ -32,7 +32,7 @@ public partial class DeviceApiController(ApiDbContext dbContext, ITableMatchServ
     private static partial Regex CardUidPattern();
 
     [HttpGet("devices/{deviceId}/config")]
-    public async Task<IActionResult> GetConfig([FromRoute] string deviceId)
+    public async Task<ActionResult<DeviceConfigResponse>> GetConfig([FromRoute] string deviceId)
     {
         var device = await CurrentDeviceAsync(deviceId);
         if (device is null) return StatusCode(StatusCodes.Status403Forbidden);
@@ -146,7 +146,7 @@ public partial class DeviceApiController(ApiDbContext dbContext, ITableMatchServ
     }
 
     [HttpGet("devices/{deviceId}/scoreboard")]
-    public async Task<IActionResult> GetScoreboard([FromRoute] string deviceId, [FromQuery] long? since,
+    public async Task<ActionResult<ScoreboardStateResponse>> GetScoreboard([FromRoute] string deviceId, [FromQuery] long? since,
         [FromQuery] int wait = 25)
     {
         var device = await CurrentDeviceAsync(deviceId);

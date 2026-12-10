@@ -201,10 +201,10 @@ Contract: `firmware/openapi.yaml` in office-rivals/mmr-hardware (`scan`, `remove
   puts up the link QR (`roster.link`, 10 min, one per table). A card tapped on a finished game confirms
   it like "New game", then starts a new lobby with that player (`match` null).
 - **`generate_teams`**: exactly 2 × team size players, no teams yet (else 422). `mode` picks the split:
-  `fair` (the default; by MMR, snake draft, deterministic), `random` (uniform), or `manual` with
+  `fair` (the default; by MMR, snake draft: the same roster gives the same teams), `random` (uniform), or `manual` with
   `teams` = [left, right] player ids as the sending board shows them (422 unless each has team size
   players and every roster player appears once). The teams go into a new active match, linked to the
-  table at 0:0 (fair: the first-drafted team at end A; random: random ends), and the link QR goes.
+  table at 0:0 (fair and random: random ends and player order, which says nothing about ratings), and the link QR goes.
   `match.teams_mode` is the mode (kept by a rematch and a discard back to teams; null when linked in
   the app). **Again**: `{mode: random}` while random teams are at 0:0 replaces them with a different
   pairing (a new active match; 1v1 has only one, so just the ends are re-drawn); on fair or manual

@@ -1,21 +1,18 @@
 # frontend
 
-React 19 / TanStack Start rewrite of the legacy SvelteKit application in
-`../frontend-legacy`.
-The reference application guides behavior and appearance; known bugs and older
-icon drawings need not be reproduced. shadcn components
-use Base UI primitives, with styles adapted to match the Svelte rendering.
+The MMR Project web application, built on React 19 and TanStack Start. It
+replaced an earlier SvelteKit app, whose behavior and appearance it was written
+to match. shadcn components use Base UI primitives.
 
 The stack uses React 19.3, TanStack Start/Router, TanStack Query for server data,
 Clerk for authentication, TypeScript 7, Tailwind CSS 4 and Vite 8. Carbon Charts
 and Lucide provide charts and icons. Vitest 5 covers unit tests; Playwright 1.63
-runs the shared functional suite and the app's own regression and production
-suites.
+runs the functional, regression and production suites.
 
 shadcn components are owned source files in `src/components/ui`, not a versioned
 component runtime. `components.json` selects the Base UI `base-vega` registry;
 the local shadcn CLI is pinned by the lockfile. Generated styles and compatibility
-wrappers intentionally preserve the reference UI. Regenerating components must
+wrappers intentionally preserve the app's established look. Regenerating components must
 be followed by the e2e suites below. Tailwind uses its Vite plugin and
 CSS-first configuration in `src/app.css`.
 

@@ -30,7 +30,7 @@ public interface IV3MatchMakingService
     /// <summary>
     /// Starts an active match for players who are already together at a table: nobody has to accept, and the
     /// players leave the queue. <paramref name="teams"/> are league player ids by team index (balance them
-    /// with <see cref="TeamBalancer.Split"/>). Saves.
+    /// with <see cref="TeamBalancer.Balance"/>). Saves.
     /// </summary>
     Task<V3ActiveMatch> CreateActiveMatchAsync(Guid orgId, Guid leagueId, List<List<Guid>> teams);
     /// <summary>Deletes an active match without a result and without a user (the table's own matches). Doesn't save.</summary>

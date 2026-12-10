@@ -1178,7 +1178,7 @@ public class TableMatchService(
         {
             TeamsMode.Random => TeamBalancer.RandomSplit(roster),
             TeamsMode.Manual => ManualTeams(manualTeams, roster, league.TeamSize),
-            _ => TeamBalancer.Split(roster),
+            _ => TeamBalancer.Balance(roster, Random.Shared),
         }).Select(t => t.Select(p => p.Id).ToList()).ToList();
 
         if (redraw)

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using MMRProject.Api.Data.Entities.V3;
 
 namespace MMRProject.Api.Services.V3;
@@ -5,26 +6,36 @@ namespace MMRProject.Api.Services.V3;
 /// <summary>Splits players into two teams by MMR (snake draft), for matchmaking and table rosters.</summary>
 public static class TeamBalancer
 {
-    /// <summary>Snake draft by MMR: best to team 0, next two to team 1, and so on. Deterministic.</summary>
-    public static List<List<LeaguePlayer>> Split(List<LeaguePlayer> players)
+    private const int TeamCount = 2;
+
+    /// <summary>
+    /// Snake draft by MMR: the same players always get the same teams. The teams, and the players in them, are
+    /// listed in random order, so the order says nothing about anyone's rating.
+    /// </summary>
+    public static List<List<LeaguePlayer>> Balance(IReadOnlyList<LeaguePlayer> players, Random random)
     {
         var sorted = players.OrderByDescending(p => p.Mmr).ToList();
-        var teamCount = 2;
-        var teamPlayers = new List<List<LeaguePlayer>>();
-        for (var i = 0; i < teamCount; i++)
+        var teams = new List<List<LeaguePlayer>>();
+        for (var i = 0; i < TeamCount; i++)
         {
-            teamPlayers.Add(new List<LeaguePlayer>());
+            teams.Add(new List<LeaguePlayer>());
         }
 
         for (var i = 0; i < sorted.Count; i++)
         {
-            var round = i / teamCount;
-            var posInRound = i % teamCount;
-            var teamIndex = round % 2 == 0 ? posInRound : teamCount - 1 - posInRound;
-            teamPlayers[teamIndex].Add(sorted[i]);
+            var round = i / TeamCount;
+            var posInRound = i % TeamCount;
+            var teamIndex = round % 2 == 0 ? posInRound : TeamCount - 1 - posInRound;
+            teams[teamIndex].Add(sorted[i]);
         }
 
-        return teamPlayers;
+        foreach (var team in teams)
+        {
+            random.Shuffle(CollectionsMarshal.AsSpan(team));
+        }
+
+        random.Shuffle(CollectionsMarshal.AsSpan(teams));
+        return teams;
     }
 
     /// <summary>A uniform random split into two equal halves.</summary>
@@ -34,9 +45,6 @@ public static class TeamBalancer
         Random.Shared.Shuffle(shuffled);
         return [shuffled[..(shuffled.Length / 2)].ToList(), shuffled[(shuffled.Length / 2)..].ToList()];
     }
-
-    public static List<PendingMatchTeam> Balance(List<LeaguePlayer> players, Guid orgId, Guid leagueId) =>
-        ToPendingMatchTeams(Split(players).Select(t => t.Select(p => p.Id).ToList()).ToList(), orgId, leagueId);
 
     public static List<PendingMatchTeam> ToPendingMatchTeams(List<List<Guid>> teams, Guid orgId, Guid leagueId) =>
         teams.Select((players, index) => new PendingMatchTeam

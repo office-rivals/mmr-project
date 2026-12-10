@@ -11,10 +11,8 @@ public interface IV3LeaderboardService
     Task<LeaderboardResponse> GetLeaderboardAsync(Guid orgId, Guid leagueId, Guid? seasonId);
 }
 
-public class V3LeaderboardService(ApiDbContext dbContext) : IV3LeaderboardService
+public class V3LeaderboardService(ApiDbContext dbContext, IPlacementService placement) : IV3LeaderboardService
 {
-    private const int RankedMatchThreshold = 10;
-
     public async Task<LeaderboardResponse> GetLeaderboardAsync(Guid orgId, Guid leagueId, Guid? seasonId)
     {
         var stats = await GetPlayerStatsAsync(orgId, leagueId, seasonId);
@@ -26,30 +24,29 @@ public class V3LeaderboardService(ApiDbContext dbContext) : IV3LeaderboardServic
             .Where(lp => lp.OrganizationId == orgId && lp.LeagueId == leagueId)
             .ToListAsync();
 
+        // A season's stats already count each player's matches in that season.
+        var view = seasonId.HasValue
+            ? placement.ForSeason(seasonId.Value, stats.ToDictionary(s => s.Key, s => s.Value.Wins + s.Value.Losses))
+            : await placement.LoadAsync(orgId, leagueId);
+
         var entries = leaguePlayers
             .Select(lp =>
             {
                 var stat = stats.GetValueOrDefault(lp.Id);
-                var wins = stat?.Wins ?? 0;
-                var losses = stat?.Losses ?? 0;
-                var totalMatches = wins + losses;
-                long? mmr = seasonId.HasValue
-                    ? stat?.Mmr
-                    : lp.Mmr;
-                if (totalMatches < RankedMatchThreshold)
-                    mmr = null;
+                long? mmr = seasonId.HasValue ? stat?.Mmr : lp.Mmr;
+                var shown = seasonId.HasValue
+                    ? view.ShowsSeasonRating(lp.Id, seasonId.Value)
+                    : view.ShowsCurrentRating(lp.Id);
 
                 return new LeaderboardEntryResponse
                 {
                     LeaguePlayerId = lp.Id,
                     DisplayName = lp.OrganizationMembership.GetDisplayName(),
                     Username = lp.OrganizationMembership.GetUsername(),
-                    Mmr = mmr,
-                    Mu = lp.Mu,
-                    Sigma = lp.Sigma,
+                    Mmr = shown ? mmr : null,
                     Rank = 0,
-                    Wins = wins,
-                    Losses = losses,
+                    Wins = stat?.Wins ?? 0,
+                    Losses = stat?.Losses ?? 0,
                     WinningStreak = stat?.WinningStreak ?? 0,
                     LosingStreak = stat?.LosingStreak ?? 0,
                 };

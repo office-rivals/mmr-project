@@ -52,6 +52,17 @@ export function matchOutcome(
   };
 }
 
+/**
+ * The leaderboard entries the statistics page charts: the first `limit` ranked
+ * players. An unranked (placing) player has no rating history to draw.
+ */
+export function chartedPlayers(
+  entries: readonly LeaderboardEntryResponse[],
+  limit = 10
+): LeaderboardEntryResponse[] {
+  return entries.filter((entry) => entry.mmr != null).slice(0, limit);
+}
+
 /** Results of the newest `count` matches, oldest first. Input is newest first. */
 export function recentForm(
   matches: readonly MatchResponse[],
