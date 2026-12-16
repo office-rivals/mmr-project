@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.1
+
+- Log every input and output of an MMR calculation as separate fields on the `mmr calculation` log line: the scores and each player's requested, starting and resulting rating. They replace the request and response text, which showed memory addresses in place of the input ratings.
+
 ## 2.0.0
 
 - Move to 2.0.0 alongside the new official frontend. No API changes.

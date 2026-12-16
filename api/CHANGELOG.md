@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.0
+
+- Return no rating for a player in placement: `mmr` on league players and leaderboard entries is now nullable and stays null until the player has 10 matches in the season, as does a match's `ratingDelta`, and the player's rating-history entries are left out until then (calls without `seasonId` count placement per season). `mu` and `sigma` are removed from league player, leaderboard entry and rating-history entry responses.
+- List matchmade teams, and the players in each, in random order, so the order no longer shows how the players rank against each other.
+
 ## 2.1.0
 
 - Show admins the matches played just before and after a flagged match in the same season, with likely duplicates marked, and let them delete the match from the report. Deleting a match now asks for its score to be typed, and puts every player who hasn't played since back to their rating from before the match, so a recalculation afterwards leaves every rating right. Adds `GET …/matches/{matchId}/neighbours`.

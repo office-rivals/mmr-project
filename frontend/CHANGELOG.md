@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.2.1
+
+- chore(deps): bump the tanstack-query group in /frontend with 2 updates
+- chore(deps): bump the tanstack-router group in /frontend with 3 updates
+- chore(deps-dev): bump vitest from 5.0.5 to 5.1.0 in /frontend
+- chore(deps-dev): bump dotenv from 18.0.8 to 18.0.10 in /frontend
+- chore(deps): bump dompurify from 3.4.17 to 3.5.1 in /frontend
+- chore(deps-dev): bump cross-spawn from 7.0.6 to 7.1.2 in /frontend
+- A player still in placement no longer shows a rating-over-time chart, peak rating or weekly rating change on their profile, matching the hidden current MMR.
+- Show "—" instead of 0 for your MMR change this week when the week held only placement matches, and chart only ranked players on the statistics page.
+
 ## 2.2.0
 
 - Show admins the matches played just before and after a flagged match in the same season, with likely duplicates marked, and let them delete the match from the report. Deleting a match now asks for its score to be typed, and puts every player who hasn't played since back to their rating from before the match, so a recalculation afterwards leaves every rating right. Adds `GET …/matches/{matchId}/neighbours`.
