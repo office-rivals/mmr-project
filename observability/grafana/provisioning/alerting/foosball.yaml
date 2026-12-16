@@ -1,0 +1,202 @@
+# Foosball device alerts (office-rivals/mmr-hardware: team/INTERFACES.md §10), provisioned into Grafana at startup.
+# Devices export metrics only at session end and on the ≤ 24 h heartbeat, so every rule looks back
+# over hours, not at the instant value.
+# service.version, foosball.table_id and foosball.goal are labels, so a device starts a new series when one of
+# them changes and the old series keeps its last value. "The last report" is therefore the series with the
+# device's newest sample (topk on the sample timestamp), or the newest value across them
+# (last_over_time((max by (device_id) (m))[w:5m])), never max/min over every series' last value. The 5m
+# subquery step means a new report is seen up to 5 min late.
+apiVersion: 1
+
+# Placeholder: the alert channel (Slack / e-mail / app) is undecided. Replace the receiver below, or
+# add a real contact point and point notification_settings in x-rule at it.
+contactPoints:
+  - orgId: 1
+    name: foosball-placeholder
+    receivers:
+      - uid: foosball-placeholder
+        type: webhook
+        settings:
+          url: http://alerts.example.invalid/foosball
+
+# Settings every rule shares. No data is normal: most rules return a series only when something is wrong.
+x-rule: &rule { noDataState: OK, execErrState: Error, for: 0s, notification_settings: { receiver: foosball-placeholder } }
+
+groups:
+  - orgId: 1
+    name: foosball-devices
+    folder: Foosball
+    interval: 5m
+    rules:
+      - uid: foosball-battery-low
+        title: Battery low
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # "Low" is the device's own decision (foosball.battery.low: below its warn level, firmware default
+              # 3750 mV, cutoff 3650 mV), not a voltage copied here. The value is the voltage of that report.
+              expr: >-
+                max by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_battery_voltage_volts[36h])
+                and topk by (device_id) (1, max_over_time(timestamp(foosball_battery_voltage_volts)[36h:5m])))
+                and on (device_id) last_over_time((max by (device_id) (foosball_battery_low_ratio))[36h:5m]) == 1
+          - &above_zero
+            refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: gt, params: [0] } }]
+        <<: *rule
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.device_id }} ({{ $labels.foosball_role }}{{ with $labels.foosball_table_id }}, table {{ . }}{{ end }}) battery low at {{ printf \"%.2f\" $values.A.Value }} V: swap the cells."
+          dashboard: /d/foosball-device?var-device={{ $labels.device_id }}
+
+      - uid: foosball-device-silent
+        title: No telemetry for 36 h
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # Seen in the last 14 days, nothing in the last 36 h (heartbeat is ≤ 24 h).
+              expr: >-
+                topk by (device_id) (1, max by (device_id, foosball_table_id, foosball_role)
+                (max_over_time(timestamp(foosball_uptime_milliseconds)[14d:5m])))
+                unless on (device_id) present_over_time(foosball_uptime_milliseconds[36h])
+          - *above_zero
+        <<: *rule
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.device_id }} ({{ $labels.foosball_role }}{{ with $labels.foosball_table_id }}, table {{ . }}{{ end }}) sent no telemetry for 36 h: dead battery, Wi-Fi down or a crash loop."
+          dashboard: /d/foosball-device?var-device={{ $labels.device_id }}
+
+      - uid: foosball-repeated-resets
+        title: Repeated abnormal resets
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # One metrics export per wake carries that boot's reset reason; poweron / deepsleep are normal.
+              expr: >-
+                sum by (device_id) (count_over_time(
+                  foosball_reset_ratio{foosball_reset_reason=~"panic|int_wdt|task_wdt|wdt|brownout|other"}[24h])) >= 3
+          - *above_zero
+        <<: *rule
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.device_id }} reset abnormally {{ $values.A.Value }} times in 24 h (panic / watchdog / brownout)."
+          dashboard: /d/foosball-device?var-device={{ $labels.device_id }}
+
+      # Beam health (goal counters): mmr-hardware firmware/beam-health-firmware-2026-10-16.md §4. The device decides each state
+      # from server config; these rules only add time. foosball.beam.health: 0 ok, 1 low_margin, 2 ambient_high,
+      # 3 blocked, 4 sensor_dead (worst wins). A "health <state>" log record is sent on every change.
+
+      - uid: foosball-beam-ambient-repeat
+        title: Daylight on the beam two days running
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 93600, to: 0 }
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              # ambient_high began within the last 2 h, and also within the same 2 h of the clock yesterday.
+              expr: >-
+                sum by (device_id) (count_over_time({service_name="foosball-goal-counter"} | foosball_tag="beam" |= "health ambient_high" [2h]))
+                and
+                sum by (device_id) (count_over_time({service_name="foosball-goal-counter"} | foosball_tag="beam" |= "health ambient_high" [2h] offset 1d))
+          - *above_zero
+        <<: *rule
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.device_id }}: light reaches the beam receiver at this time of day, two days running. Balls may pass uncounted: shade the drawer or the receiver."
+          dashboard: /d/foosball-device?var-device={{ $labels.device_id }}&viewPanel=panel-15
+
+      - uid: foosball-beam-blocked
+        title: Beam blocked for 10 min during play
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 130200, to: 0 }
+            datasourceUid: loki
+            model:
+              refId: A
+              queryType: instant
+              # The newest state record older than 10 min is "health blocked", and nothing newer says otherwise.
+              # The firmware logs "health <state>" only when the state changes, so a beam that stays blocked
+              # writes one record: its age is not a limit, up to the 36 h after which "No telemetry" takes over.
+              # A state record is a "health <state>" or the end of the session ("idle, reporting before sleep").
+              # A session that ends without the idle record (crash, cells pulled) leaves the alert up until the
+              # device's next state record, or until the record is 36 h old. The boot record can't mark a new
+              # session: it is logged before the clock syncs, so Loki stamps it at upload, after that wake's
+              # own "health blocked", and it would hide a beam that is blocked from the start of a wake.
+              # Logs flush every 5 min, so "10 min" is 10-15 min.
+              expr: >-
+                (last_over_time({service_name="foosball-goal-counter"} | foosball_tag=~"beam|power" |~ "^(health |idle)"
+                | label_format blk=`{{ if hasPrefix "health blocked" __line__ }}1{{ else }}0{{ end }}` | unwrap blk [36h] offset 10m) by (device_id) == 1)
+                unless
+                sum by (device_id) (count_over_time({service_name="foosball-goal-counter"} | foosball_tag=~"beam|power" |~ "^(health |idle)" != "health blocked" [10m]))
+          - *above_zero
+        <<: *rule
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.device_id }}: the goal beam is blocked and has been for at least 10 min of play, so goals are not counted. Empty the drawer; if it stays blocked, check the LED."
+          dashboard: /d/foosball-device?var-device={{ $labels.device_id }}
+
+      - uid: foosball-beam-sensor-dead
+        title: Beam sensor dead
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                max by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_beam_health_ratio[36h])
+                and topk by (device_id) (1, max_over_time(timestamp(foosball_beam_health_ratio)[36h:5m]))) == 4
+          - *above_zero
+        <<: *rule
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.device_id }}{{ with $labels.foosball_table_id }} (table {{ . }}){{ end }}: the beam LED no longer changes the receiver. Check the receiver and its wiring (if it only happens in daylight, light is flooding the receiver)."
+          dashboard: /d/foosball-device?var-device={{ $labels.device_id }}
+
+      - uid: foosball-beam-low-margin
+        title: Beam margin low for over a day
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # low_margin at the last report and at the last report of the day before, and never ok in between.
+              expr: >-
+                max by (device_id, foosball_table_id, foosball_role) (last_over_time(foosball_beam_health_ratio[1d])
+                and topk by (device_id) (1, max_over_time(timestamp(foosball_beam_health_ratio)[1d:5m]))) == 1
+                and on (device_id) min by (device_id) (min_over_time(foosball_beam_health_ratio[1d])) >= 1
+                and on (device_id) last_over_time((max by (device_id) (foosball_beam_health_ratio))[1d:5m] offset 1d) == 1
+          - *above_zero
+        <<: *rule
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.device_id }}{{ with $labels.foosball_table_id }} (table {{ . }}){{ end }}: beam margin low for over a day. Clean or realign the beam, or fit the next R_LED (ASSEMBLY §6)."
+          dashboard: /d/foosball-device?var-device={{ $labels.device_id }}
