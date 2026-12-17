@@ -39,6 +39,20 @@ public class LeagueValidationTests(PostgresFixture postgres) : IntegrationTestBa
     }
 
     [Fact]
+    public async Task CreateLeague_WithAFrontendRoutesSlug_ShouldFail()
+    {
+        var org = await CreateOrganization("Cards Org", "cards-org");
+        await SeedOrgMember(org.Id, "owner-1", "owner@test.com", OrganizationRole.Owner);
+        AuthenticateAs("owner-1");
+
+        // /<org>/cards is the badge page.
+        var response = await Client.PostAsJsonAsync($"api/v3/organizations/{org.Id}/leagues",
+            new CreateLeagueRequest { Name = "Cards", Slug = "cards", TeamSize = 2 });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
     public async Task CreateLeague_With1v1TeamSize_ShouldSucceed()
     {
         var org = await CreateOrganization("Singles Org", "singles-org");
