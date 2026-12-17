@@ -103,6 +103,10 @@ describe('claimRequest', () => {
     expect(claimRefusalText('The score changed: check it and try again')).toBe(
       'The score at the table changed. Check it and try again.'
     );
+    // Typed in on Submit meanwhile: a 409 too, but not a changed score.
+    const recorded =
+      'This game is already recorded: someone submitted the same players and score after it was played.';
+    expect(claimRefusalText(recorded)).toBe(recorded);
     expect(claimRefusalText('This match is too old to claim')).toBe(
       'This match is too old to claim'
     );

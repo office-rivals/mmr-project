@@ -8,6 +8,7 @@ import {
   lastGoalText,
   linkFailure,
   linkRefusalText,
+  linkableMatches,
   liveChange,
   liveEndFor,
   liveInterval,
@@ -17,6 +18,7 @@ import {
   undoneText,
   winner,
 } from './live';
+import type { ActiveMatchResponse } from '@/api-v3';
 import type {
   LiveTableResponse,
   TableMatchResponse,
@@ -202,10 +204,33 @@ it("says in the page's words why a matchmade game can't be linked", () => {
   expect(linkRefusalText('Active match not found')).toBe(
     'That game is no longer waiting to be played.'
   );
+  expect(
+    linkRefusalText('You are not allowed to modify this active match')
+  ).toBe('Only its players or a moderator can start that game here.');
   // Anything else keeps the API's own message.
   expect(linkRefusalText('Failed to link the match')).toBe(
     'Failed to link the match'
   );
+});
+
+it('offers a matchmade game to its players and moderators only', () => {
+  const game = (id: string, ...teams: string[][]) =>
+    ({
+      id,
+      teams: teams.map((players, index) => ({
+        index,
+        players: players.map((leaguePlayerId) => ({ leaguePlayerId })),
+      })),
+    }) as ActiveMatchResponse;
+  const games = [
+    game('mine', ['a', 'b'], ['c', 'me']),
+    game('theirs', ['a', 'b'], ['c', 'd']),
+  ];
+  const ids = (me: string | null, moderator: boolean) =>
+    linkableMatches(games, me, moderator).map((m) => m.id);
+  expect(ids('me', false)).toEqual(['mine']);
+  expect(ids(null, false)).toEqual([]);
+  expect(ids(null, true)).toEqual(['mine', 'theirs']);
 });
 
 it('reloads the matchmade games after a refusal, not after a failed request', () => {

@@ -22,14 +22,18 @@ async function pickPlayer(page: Page, displayName: string) {
     .click();
 }
 
-/** Ignores the banner: Alice and Bob beat Carol and Dave 10–7. */
-async function typeTenSeven(page: Page) {
+const ALICE_AND_BOB = [
+  'Alice Anderson',
+  'Bob Brown',
+  'Carol Carter',
+  'Dave Davies',
+];
+
+/** Ignores the banner: the first two players beat the other two 10–7. */
+async function typeTenSeven(page: Page, players = ALICE_AND_BOB) {
   await page.goto(SUBMIT_URL);
   await expect(page.getByRole('link', { name: TABLE_2_GAME })).toBeVisible();
-  await pickPlayer(page, 'Alice Anderson');
-  await pickPlayer(page, 'Bob Brown');
-  await pickPlayer(page, 'Carol Carter');
-  await pickPlayer(page, 'Dave Davies');
+  for (const player of players) await pickPlayer(page, player);
   await page.getByRole('button', { name: /We won/ }).click();
   await page.getByRole('button', { name: '7', exact: true }).click();
   await page.getByRole('button', { name: 'Submit result' }).click();
@@ -105,10 +109,28 @@ test.describe.serial('Submit offers to link a table game', () => {
     ).toBeEnabled();
   });
 
+  test('linking a result already typed in is refused, not rated twice', async ({
+    page,
+  }) => {
+    // The same players and score as 'declining' submitted.
+    const offer = await typeTenSeven(page);
+    await offer.getByRole('button', { name: 'Yes, link it' }).click();
+    await expect(page.getByText('This game is already recorded')).toBeVisible();
+    // Not offered again as a game whose score changed.
+    await expect(offer).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(SUBMIT_URL));
+  });
+
   test('linking saves the table game with the typed players', async ({
     page,
   }) => {
-    const offer = await typeTenSeven(page);
+    // Other teams than the ones already typed in above.
+    const offer = await typeTenSeven(page, [
+      'Alice Anderson',
+      'Carol Carter',
+      'Bob Brown',
+      'Dave Davies',
+    ]);
     await offer.getByRole('button', { name: 'Yes, link it' }).click();
     await leaderboard(page);
 

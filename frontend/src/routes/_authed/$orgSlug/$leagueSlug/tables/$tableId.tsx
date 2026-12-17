@@ -30,6 +30,7 @@ import {
   endLabel,
   lastGoalText,
   linkFailure,
+  linkableMatches,
   liveChange,
   liveEndFor,
   liveInterval,
@@ -47,7 +48,7 @@ import { failServerAction } from '@/lib/server/action-result';
 import { getApiErrorDetails } from '@/lib/server/apiError';
 import { requireApiClientV3 } from '@/lib/server/apiClientV3';
 import { HttpError } from '@/lib/http-error';
-import { cn } from '@/lib/utils';
+import { cn, isModeratorOrAbove } from '@/lib/utils';
 import type { ActiveMatchResponse } from '@/api-v3';
 import type {
   LiveTableResponse,
@@ -399,6 +400,11 @@ function TablePage() {
     },
   });
 
+  const linkable = linkableMatches(
+    data.activeMatches,
+    league.leaguePlayerId,
+    isModeratorOrAbove(league.orgRole)
+  );
   const goalLine = lastGoalText(table, match, now, formatTime);
   const trouble = deviceTroubleLines(table, live.devices, now);
 
@@ -599,10 +605,10 @@ function TablePage() {
         </section>
       )}
 
-      {!match?.activeMatchId && data.activeMatches.length > 0 && (
+      {!match?.activeMatchId && linkable.length > 0 && (
         <section className="flex flex-col gap-2">
           <h2 className="text-2xl">Playing a matchmade game here?</h2>
-          {data.activeMatches.map((m) => (
+          {linkable.map((m) => (
             <Button
               key={m.id}
               variant="outline"

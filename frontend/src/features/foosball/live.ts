@@ -1,5 +1,6 @@
 import { isRedirect } from '@tanstack/react-router';
 import { SILENT_AFTER_MS } from './format';
+import type { ActiveMatchResponse } from '@/api-v3';
 import type {
   LiveDevice,
   LiveTableResponse,
@@ -150,7 +151,26 @@ const LINK_REFUSALS: [RegExp, string][] = [
     'This table is already playing another matchmade game.',
   ],
   [/active match not found/i, 'That game is no longer waiting to be played.'],
+  [
+    /not allowed to modify this active match/i,
+    'Only its players or a moderator can start that game here.',
+  ],
 ];
+
+/**
+ * The matchmade games the viewer may link to a table: their own, or all for a
+ * moderator. The API refuses (403) the rest.
+ */
+export const linkableMatches = (
+  matches: ActiveMatchResponse[],
+  me: string | null,
+  moderator: boolean
+) =>
+  matches.filter(
+    (m) =>
+      moderator ||
+      m.teams.some((t) => t.players.some((p) => p.leaguePlayerId === me))
+  );
 
 /** Why the API refused to link a matchmade game here, in the page's words. */
 export const linkRefusalText = (apiMessage: string) =>
