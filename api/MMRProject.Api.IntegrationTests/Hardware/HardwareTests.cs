@@ -1132,6 +1132,136 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
     }
 
     [Fact]
+    public async Task Claim_OfAGameAlreadyTypedIn_IsRefused_NotRatedTwice()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        for (var seq = 1; seq <= 10; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        // Typed on Submit two hours after its last goal; the table closed the game an hour after that.
+        var players = await SeedPlayersAsync(t, "a1", "a2", "b1", "b2");
+        Assert.Equal(HttpStatusCode.Created, (await TypeInAsync(t, players)).StatusCode);
+        var now = DateTimeOffset.UtcNow;
+        using (var scope = Factory.Services.CreateScope())
+        {
+            var dbContext = scope.ServiceProvider.GetRequiredService<ApiDbContext>();
+            await dbContext.TableGoals.ExecuteUpdateAsync(s => s
+                .SetProperty(g => g.OccurredAt, now.AddHours(-5)).SetProperty(g => g.ReceivedAt, now.AddHours(-5)));
+            await dbContext.V3Matches.ExecuteUpdateAsync(s => s.SetProperty(m => m.RecordedAt, now.AddHours(-3)));
+        }
+
+        await ShiftMatchesAsync(TimeSpan.FromHours(-2), TimeSpan.FromHours(-6));
+        var game = Assert.Single(await ClaimableAsync(t));
+        Assert.Equal(HttpStatusCode.Conflict, (await ClaimGameAsync(t, game.Id, players)).StatusCode);
+        Assert.Single(await MatchesAsync(t));
+
+        // Other players' game with that score is another game.
+        var others = await SeedPlayersAsync(t, "c1", "c2", "d1", "d2");
+        Assert.Equal(HttpStatusCode.OK, (await ClaimGameAsync(t, game.Id, others)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Claim_RacingTheSameGameTypedIn_RatesItOnce()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        for (var seq = 1; seq <= 10; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        var players = await SeedPlayersAsync(t, "a1", "a2", "b1", "b2");
+        var game = Assert.Single(await ClaimableAsync(t));
+        var responses = await Task.WhenAll(TypeInAsync(t, players), ClaimGameAsync(t, game.Id, players));
+        Assert.Single(responses, r => r.IsSuccessStatusCode);
+        Assert.Single(responses, r => r.StatusCode == HttpStatusCode.Conflict);
+        Assert.Single(await MatchesAsync(t));
+    }
+
+    [Fact]
+    public async Task Claim_OfTwoGamesWithTheSameResult_RatesBoth_NewestFirst()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        for (var seq = 1; seq <= 20; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        // The first game's claim comes after the second's was rated: that one is the other game, not this one typed in.
+        var players = await SeedPlayersAsync(t, "a1", "a2", "b1", "b2");
+        var games = await ClaimableAsync(t);
+        Assert.Equal(2, games.Count);
+        foreach (var game in games)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await ClaimGameAsync(t, game.Id, players)).StatusCode);
+        }
+
+        Assert.Equal(2, (await MatchesAsync(t)).Count);
+    }
+
+    private async Task<List<TableMatchResponse>> ClaimableAsync(TestTable t) =>
+        (await ReadJsonAsync<List<TableMatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/table-matches?tableId={t.TableId}")))!;
+
+    private async Task<List<MatchResponse>> MatchesAsync(TestTable t) =>
+        (await ReadJsonAsync<List<MatchResponse>>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/matches")))!;
+
+    /// <summary>The first two players at end A, the other two at end B.</summary>
+    private Task<HttpResponseMessage> ClaimGameAsync(TestTable t, Guid tableMatchId, List<Guid> players) =>
+        Client.PostAsJsonAsync($"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/table-matches/{tableMatchId}/claim",
+            new ClaimTableMatchRequest
+            {
+                Teams =
+                [
+                    new ClaimTableMatchTeamRequest { End = TableEnd.A, Players = [players[0], players[1]] },
+                    new ClaimTableMatchTeamRequest { End = TableEnd.B, Players = [players[2], players[3]] },
+                ],
+            });
+
+    /// <summary>The same 0 : 10 on the normal Submit page, winners first.</summary>
+    private Task<HttpResponseMessage> TypeInAsync(TestTable t, List<Guid> players) =>
+        Client.PostAsJsonAsync($"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/matches",
+            new SubmitMatchRequest
+            {
+                Teams =
+                [
+                    new SubmitMatchTeamRequest { Players = [players[3], players[2]], Score = 10 },
+                    new SubmitMatchTeamRequest { Players = [players[0], players[1]], Score = 0 },
+                ],
+            });
+
+    [Fact]
+    public async Task LinkTable_IsForThePlayersAndModerators()
+    {
+        var t = await SetupTableAsync();
+        var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
+        await PostGoal(goalA, t, 1);
+        var activeMatch = await CreateActiveMatchAsync(t);
+        await SeedTestUser(t.Org.Id, t.League.Id, "bystander", "bystander@test.com");
+        await SeedTestUser(t.Org.Id, t.League.Id, "mod", "mod@test.com", OrganizationRole.Moderator);
+        async Task<HttpStatusCode> LinkAs(string user)
+        {
+            AuthenticateAs(user);
+            return (await Client.PostAsJsonAsync(
+                $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/active-matches/{activeMatch.Id}/link-table",
+                new LinkTableRequest { TableId = t.TableId, TeamIndexAtEndA = 0 })).StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.Forbidden, await LinkAs("bystander"));
+        // The game on the table is still nobody's.
+        var live = (await ReadJsonAsync<LiveTableResponse>(
+            await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/tables/{t.TableId}/live")))!;
+        Assert.Equal((1, null), (live.Match!.ScoreB, live.Match.ActiveMatchId));
+        Assert.Equal(HttpStatusCode.OK, await LinkAs("p1"));
+        Assert.Equal(HttpStatusCode.OK, await LinkAs("mod"));
+    }
+
+    [Fact]
     public async Task LinkTable_RefusesATableOfAnotherLeague()
     {
         var t = await SetupTableAsync();
@@ -1341,6 +1471,38 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
             await Client.GetAsync($"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/matches")))!);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task LinkedMatch_SubmittedInTheApp_KeepsEachTeamAtItsEnd(int teamIndexAtEndA)
+    {
+        var (t, board, activeMatch) = await FinishLinkedMatchAsync(teamIndexAtEndA);
+        var finished = await GetBoard(board, t);
+        Assert.Equal((0, 10), (finished.Match!.Left.Score, finished.Match.Right.Score));
+
+        // The app sends the teams in matchmaking order, whichever end each is at.
+        AuthenticateAs("p1");
+        Assert.Equal(HttpStatusCode.OK, (await Client.PostAsJsonAsync(
+            $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/active-matches/{activeMatch.Id}/submit",
+            new SubmitActiveMatchResultRequest
+            {
+                Teams =
+                [
+                    new ActiveMatchTeamScoreRequest { TeamIndex = 0, Score = teamIndexAtEndA == 0 ? 0 : 10 },
+                    new ActiveMatchTeamScoreRequest { TeamIndex = 1, Score = teamIndexAtEndA == 0 ? 10 : 0 },
+                ],
+            })).StatusCode);
+
+        var rated = await GetBoard(board, t);
+        Assert.Equal(finished.Match.Left.Players.Select(p => p.Id), rated.Match!.Left.Players.Select(p => p.Id));
+        Assert.Equal(finished.Match.Right.Players.Select(p => p.Id), rated.Match.Right.Players.Select(p => p.Id));
+        var rematch = await ReadDeviceJson<ScoreboardStateResponse>(await PostAction(board, t,
+            new { type = "new_game", expected_version = rated.Version, save = true }));
+        Assert.Equal("live", rematch.Match!.Status);
+        Assert.Equal(finished.Match.Left.Players.Select(p => p.Id), rematch.Match.Left.Players.Select(p => p.Id));
+        Assert.Equal(finished.Match.Right.Players.Select(p => p.Id), rematch.Match.Right.Players.Select(p => p.Id));
+    }
+
     [Fact]
     public async Task LinkedMatch_CancelledInTheApp_StopsTheAutoSubmit_AndStaysClaimable()
     {
@@ -1477,7 +1639,8 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
     }
 
     /// <summary>A matchmade active match (p1–p4) linked to the table and won 10 : 0 by end B: finished, waiting for its auto-submit.</summary>
-    private async Task<(TestTable Table, TestDevice Board, ActiveMatchResponse ActiveMatch)> FinishLinkedMatchAsync()
+    private async Task<(TestTable Table, TestDevice Board, ActiveMatchResponse ActiveMatch)> FinishLinkedMatchAsync(
+        int teamIndexAtEndA = 0)
     {
         var t = await SetupTableAsync();
         var goalA = await ClaimAsync(t, DeviceRole.Goal, TableEnd.A);
@@ -1486,7 +1649,7 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         AuthenticateAs("p1");
         var link = await Client.PostAsJsonAsync(
             $"api/v3/organizations/{t.Org.Id}/leagues/{t.League.Id}/active-matches/{activeMatch.Id}/link-table",
-            new LinkTableRequest { TableId = t.TableId, TeamIndexAtEndA = 0 });
+            new LinkTableRequest { TableId = t.TableId, TeamIndexAtEndA = teamIndexAtEndA });
         Assert.Equal(HttpStatusCode.OK, link.StatusCode);
         for (var seq = 1; seq <= 10; seq++)
         {
@@ -2524,6 +2687,71 @@ public class HardwareTests(PostgresFixture postgres) : IntegrationTestBase(postg
         Assert.Equal(("live", 0, 0), (rematch.Match!.Status, rematch.Match.Left.Score, rematch.Match.Right.Score));
         Assert.Equal(teams.Match.Left.Players.Select(p => p.Name), rematch.Match.Left.Players.Select(p => p.Name));
         Assert.Equal(teams.Match.Right.Players.Select(p => p.Name), rematch.Match.Right.Players.Select(p => p.Name));
+    }
+
+    [Theory]
+    [InlineData(50, true, true)]
+    [InlineData(61, true, false)]
+    [InlineData(61, false, false)]
+    public async Task NewGame_IsARematchOnlyWithinAnHourOfTheLastGame(int minutesAgo, bool ratedBefore, bool isRematch)
+    {
+        var (t, board, goalA, cards) = await SetupLobbyAsync();
+        await FillLobbyAsync(board, t, cards[..4]);
+        await GenerateAsync(board, t);
+        for (var seq = 1; seq <= 10; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        if (ratedBefore)
+        {
+            await DueNowAsync();
+            Assert.Equal(1, await SubmitDueAsync());
+        }
+
+        await ShiftMatchesAsync(TimeSpan.FromMinutes(-minutesAgo), TimeSpan.FromMinutes(-minutesAgo - 10));
+        var next = await ReadDeviceJson<ScoreboardStateResponse>(await PostAction(board, t,
+            new { type = "new_game", expected_version = (await GetBoard(board, t)).Version, save = true }));
+
+        // Too late for a rematch: an empty lobby, and nobody is held in a match. The old game is rated either way.
+        Assert.Equal((isRematch, isRematch ? 4 : 0), (next.Match is not null, next.Roster!.Players.Count));
+        Assert.Equal(isRematch ? 1 : 0, (await ListActiveMatchesAsync(t)).Count);
+        Assert.Single(await MatchesAsync(t));
+    }
+
+    [Fact]
+    public async Task AutoSubmit_TheLosersUndoTheirOwnGoal_TheWinStands()
+    {
+        var (t, board, goalA, cards) = await SetupLobbyAsync();
+        var goalB = await ClaimAsync(t, DeviceRole.Goal, TableEnd.B);
+        await FillLobbyAsync(board, t, cards[..4]);
+        await GenerateAsync(board, t);
+        await PostGoal(goalB, t, 1);
+        for (var seq = 1; seq <= 10; seq++)
+        {
+            await PostGoal(goalA, t, seq);
+        }
+
+        Task<HttpResponseMessage> Undo(TestDevice d, int seq, int undoesSeq) =>
+            DeviceSend(d, t, HttpMethod.Post, "undo-events", new
+            {
+                event_id = $"{d.Id}-0000beef-{seq}", device_id = d.Id, seq, uptime_ms = 1000 * seq,
+                undoes_event_id = $"{d.Id}-0000beef-{undoesSeq}",
+            });
+        var undone = await Undo(goalB, 2, 1);
+        Assert.Equal(HttpStatusCode.Created, undone.StatusCode);
+        Assert.Contains("\"status\":\"finished\"", await undone.Content.ReadAsStringAsync());
+        var state = await GetBoard(board, t);
+        Assert.Equal(("finished", 0, 10, true),
+            (state.Match!.Status, state.Match.Left.Score, state.Match.Right.Score, state.Match.SubmitInS is not null));
+
+        // The winners' goal undone is another matter: the game is on again.
+        await Undo(goalA, 11, 10);
+        Assert.Equal(("live", null), ((await GetBoard(board, t)).Match!.Status, (await GetBoard(board, t)).Match!.SubmitInS));
+        await PostGoal(goalA, t, 12);
+        await DueNowAsync();
+        Assert.Equal(1, await SubmitDueAsync());
+        Assert.Equal([0, 10], Assert.Single(await MatchesAsync(t)).Teams.Select(team => team.Score).Order());
     }
 
     [Fact]

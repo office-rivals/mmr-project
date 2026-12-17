@@ -40,6 +40,20 @@ public class OrganizationTests(PostgresFixture postgres) : IntegrationTestBase(p
         Assert.True(response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Conflict);
     }
 
+    [Theory]
+    [InlineData("t")] // /t/<code>: the table links
+    [InlineData("cards")]
+    public async Task CreateOrganization_WithAFrontendRoutesSlug_Fails(string slug)
+    {
+        await SeedUser("owner-1", "owner@test.com");
+        AuthenticateAs("owner-1");
+
+        var response = await Client.PostAsJsonAsync("api/v3/organizations",
+            new CreateOrganizationRequest { Name = "My Org", Slug = slug });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
     [Fact]
     public async Task GetOrganization_ReturnsCorrectData()
     {

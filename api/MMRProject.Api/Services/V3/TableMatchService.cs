@@ -127,6 +127,9 @@ public class TableMatchService(
     // A lobby nobody has joined for this long is cleared (ux: SCOREBOARD-UI §Scan-in, timeouts).
     private static readonly TimeSpan RosterIdleTimeout = TimeSpan.FromMinutes(30);
 
+    // New game on a finished linked game is a rematch only this soon after it ended.
+    private static readonly TimeSpan RematchWindow = TimeSpan.FromHours(1);
+
     private TimeSpan ClaimWindow =>
         TimeSpan.FromDays(configuration.GetValue("Hardware:ClaimWindowDays", 7));
 
@@ -277,7 +280,7 @@ public class TableMatchService(
                 return ((false, UndoRefusal.TooLate, (EventScoreResponse?)null), false);
             }
 
-            UndoGoal(match, goal, now);
+            await UndoGoalAsync(table, match, goal, now);
             goal.UndoEventId = request.EventId;
             return ((false, (UndoRefusal?)null, (EventScoreResponse?)Score(table, match, goal.ScoringEnd)), true);
         });
@@ -571,7 +574,7 @@ public class TableMatchService(
             switch (request.Type)
             {
                 case ScoreboardActionType.UndoLastGoal:
-                    UndoLastGoal(match, now);
+                    await UndoLastGoalAsync(table, match, now);
                     break;
                 case ScoreboardActionType.NewGame:
                     if (!await NewGameAsync(table, match, request.Save ?? true, now))
@@ -634,7 +637,7 @@ public class TableMatchService(
         return await GetLiveTableAsync(orgId, tableId);
     }
 
-    private static void UndoLastGoal(TableMatch? match, DateTimeOffset now)
+    private async Task UndoLastGoalAsync(FoosballTable table, TableMatch? match, DateTimeOffset now)
     {
         var lastGoal = match is { Status: TableMatchStatus.Live or TableMatchStatus.Finished }
             ? match.Goals.Where(g => g.UndoneAt == null).MaxBy(g => g.ReceivedAt)
@@ -646,16 +649,25 @@ public class TableMatchService(
                 : "No goal to undo");
         }
 
-        UndoGoal(match, lastGoal, now);
+        await UndoGoalAsync(table, match, lastGoal, now);
     }
 
-    /// <summary>A finished match goes live again, and a pending auto-submit is cancelled.</summary>
-    private static void UndoGoal(TableMatch match, TableGoal goal, DateTimeOffset now)
+    /// <summary>
+    /// A finished match goes live again, and a pending auto-submit is cancelled; unless it is still won (the
+    /// losers undid a goal of their own), when only the score changes.
+    /// </summary>
+    private async Task UndoGoalAsync(FoosballTable table, TableMatch match, TableGoal goal, DateTimeOffset now)
     {
         goal.UndoneAt = now;
-        match.AutoSubmitAt = null;
         if (goal.ScoringEnd == TableEnd.A) match.ScoreA--;
         else match.ScoreB--;
+        if (match.Status == TableMatchStatus.Finished &&
+            Math.Max(match.ScoreA, match.ScoreB) >= await WinningScoreAsync(table, match))
+        {
+            return;
+        }
+
+        match.AutoSubmitAt = null;
         match.Status = TableMatchStatus.Live;
         match.EndedAt = null;
         match.LastActivityAt = now;
@@ -665,7 +677,7 @@ public class TableMatchService(
     /// Live: Save → finished (the board shows the result and its claim QR); Discard → gone (a linked game
     /// restarts at 0 : 0 with the same teams). Finished: starts a new game. For a linked game this press is
     /// the players' confirmation, so a valid result is submitted, and it is a rematch: the same teams at
-    /// the same ends, at 0 : 0.
+    /// the same ends, at 0 : 0 (within <see cref="RematchWindow"/> of the game; after that, a new game).
     /// </summary>
     /// <returns>False when nothing changed (a new game at 0 : 0).</returns>
     private async Task<bool> NewGameAsync(FoosballTable table, TableMatch? match, bool save, DateTimeOffset now)
@@ -702,9 +714,11 @@ public class TableMatchService(
 
         var settled = await SettleLinkedAsync(table, match, now);
         // A rematch is rated in the table's league: once the table has moved, the old league's teams aren't its.
-        if (settled?.LeagueId != table.LeagueId)
+        // And it is for the players still there: later on, whoever presses New game is someone else.
+        if (settled is not null && (settled.Value.LeagueId != table.LeagueId || match!.EndedAt < now - RematchWindow))
         {
             settled = null;
+            await dbContext.TableRosterEntries.Where(e => e.TableId == table.Id).ExecuteDeleteAsync();
         }
 
         if (settled is null && await RosterLeagueAsync(table) is not null)
@@ -1465,7 +1479,12 @@ public class TableMatchService(
                     Score = t.End == TableEnd.A ? match.ScoreA : match.ScoreB,
                 }).ToList(),
             };
-            var response = await matchesService.SubmitMatchAsync(orgId, leagueId, submitRequest, MatchSource.Table);
+            // Not EndedAt: the table may close a game long after its last goal, and it can be typed in meanwhile.
+            var lastGoalAt = await dbContext.TableGoals
+                .Where(g => g.TableMatchId == match.Id && g.UndoneAt == null)
+                .MaxAsync(g => g.OccurredAt < g.ReceivedAt ? g.OccurredAt : g.ReceivedAt);
+            var response = await matchesService.SubmitMatchAsync(orgId, leagueId, submitRequest, MatchSource.Table,
+                claimedGameOverAt: lastGoalAt ?? match.EndedAt);
             match.Status = TableMatchStatus.Submitted;
             match.MatchId = response.Id;
             return (response, true);
@@ -1481,6 +1500,8 @@ public class TableMatchService(
         {
             throw new NotFoundException("Active match not found");
         }
+
+        await matchMakingService.EnsureCanMutateActiveMatchAsync(orgId, activeMatchId);
 
         var tableLeague = await dbContext.FoosballTables
                               .Where(t => t.Id == request.TableId && t.OrganizationId == orgId)

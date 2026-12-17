@@ -19,6 +19,8 @@ public interface IV3MatchMakingService
     Task DeclinePendingMatchAsync(Guid orgId, Guid leagueId, Guid pendingMatchId);
     Task<IEnumerable<ActiveMatchResponse>> GetActiveMatchesAsync(Guid orgId, Guid leagueId);
     Task CancelActiveMatchAsync(Guid orgId, Guid leagueId, Guid activeMatchId);
+    /// <summary>403 unless the caller plays in the match or is a moderator.</summary>
+    Task EnsureCanMutateActiveMatchAsync(Guid orgId, Guid activeMatchId);
     /// <param name="submittedByMembershipId">
     /// Set when no user is calling (a scoreboard confirming the result): skips the participant check and
     /// records this membership as the creator. The caller is responsible for authorising it.
@@ -324,7 +326,7 @@ public class V3MatchMakingService(
             throw new NotFoundException("Active match not found");
         }
 
-        await EnsureCanMutateActiveMatchAsync(orgId, leagueId, activeMatch);
+        await EnsureCanMutateActiveMatchAsync(orgId, activeMatchId);
 
         await RemoveActiveMatchAsync(activeMatch, null);
         await dbContext.SaveChangesAsync();
@@ -357,12 +359,20 @@ public class V3MatchMakingService(
 
         if (submittedByMembershipId is null)
         {
-            await EnsureCanMutateActiveMatchAsync(orgId, leagueId, activeMatch);
+            await EnsureCanMutateActiveMatchAsync(orgId, activeMatchId);
         }
+
+        // A table game's rated match has the team at end A first: its goals and a rematch go by that.
+        var teamIndexAtEndA = await dbContext.TableMatches
+            .Where(m => m.ActiveMatchId == activeMatchId &&
+                        (m.Status == TableMatchStatus.Live || m.Status == TableMatchStatus.Finished))
+            .OrderByDescending(m => m.StartedAt).ThenByDescending(m => m.CreatedAt)
+            .Select(m => (int?)m.ActiveMatchTeamIndexAtEndA)
+            .FirstOrDefaultAsync();
 
         var submitRequest = new SubmitMatchRequest
         {
-            Teams = request.Teams.Select(t =>
+            Teams = request.Teams.OrderByDescending(t => t.TeamIndex == teamIndexAtEndA).Select(t =>
             {
                 var pendingTeam = activeMatch.PendingMatch.Teams
                     .FirstOrDefault(pt => pt.Index == t.TeamIndex);
@@ -560,7 +570,7 @@ public class V3MatchMakingService(
         return leaguePlayer;
     }
 
-    private async Task EnsureCanMutateActiveMatchAsync(Guid orgId, Guid leagueId, V3ActiveMatch activeMatch)
+    public async Task EnsureCanMutateActiveMatchAsync(Guid orgId, Guid activeMatchId)
     {
         var currentMembership = await organizationService.GetMembershipForCurrentUserAsync(orgId)
             ?? throw new ForbiddenException("You are not a member of this organization");
@@ -570,15 +580,11 @@ public class V3MatchMakingService(
             return;
         }
 
-        var playerIds = activeMatch.PendingMatch.Teams
+        var isParticipant = await dbContext.V3ActiveMatches
+            .Where(am => am.Id == activeMatchId)
+            .SelectMany(am => am.PendingMatch.Teams)
             .SelectMany(t => t.Players)
-            .Select(p => p.LeaguePlayerId)
-            .ToList();
-
-        var isParticipant = await dbContext.LeaguePlayers
-            .AnyAsync(lp => lp.OrganizationMembershipId == currentMembership.Id
-                            && lp.LeagueId == leagueId
-                            && playerIds.Contains(lp.Id));
+            .AnyAsync(p => p.LeaguePlayer.OrganizationMembershipId == currentMembership.Id);
 
         if (!isParticipant)
             throw new ForbiddenException("You are not allowed to modify this active match");

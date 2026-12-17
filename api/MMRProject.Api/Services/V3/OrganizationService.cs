@@ -32,7 +32,7 @@ public class OrganizationService(
     {
         "submit", "player", "admin", "statistics", "matchmaking",
         "random", "profile", "login", "api", "new-player", "active-match",
-        "join", "settings", "claim"
+        "join", "settings", "claim", "t", "cards"
     };
 
     public async Task<OrganizationResponse> CreateOrganizationAsync(CreateOrganizationRequest request)

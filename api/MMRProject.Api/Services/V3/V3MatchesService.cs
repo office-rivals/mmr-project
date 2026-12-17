@@ -13,8 +13,13 @@ namespace MMRProject.Api.Services.V3;
 
 public interface IV3MatchesService
 {
+    /// <param name="claimedGameOverAt">
+    /// A game claimed from a table: when it was over. Players may have typed it in since, so an identical
+    /// match recorded after that refuses the claim.
+    /// </param>
     Task<MatchResponse> SubmitMatchAsync(Guid orgId, Guid leagueId, SubmitMatchRequest request,
-        MatchSource source = MatchSource.Manual, Guid? createdByMembershipId = null);
+        MatchSource source = MatchSource.Manual, Guid? createdByMembershipId = null,
+        DateTimeOffset? claimedGameOverAt = null);
     Task<List<MatchResponse>> GetMatchesAsync(Guid orgId, Guid leagueId, Guid? seasonId, Guid? leaguePlayerId = null, int limit = 50, int offset = 0);
     Task<MatchResponse> GetMatchAsync(Guid orgId, Guid leagueId, Guid matchId);
     Task<MatchNeighboursResponse> GetMatchNeighboursAsync(Guid orgId, Guid leagueId, Guid matchId);
@@ -38,7 +43,8 @@ public class V3MatchesService(
     private const decimal DefaultSigma = 8.333m;
 
     public async Task<MatchResponse> SubmitMatchAsync(Guid orgId, Guid leagueId, SubmitMatchRequest request,
-        MatchSource source = MatchSource.Manual, Guid? createdByMembershipId = null)
+        MatchSource source = MatchSource.Manual, Guid? createdByMembershipId = null,
+        DateTimeOffset? claimedGameOverAt = null)
     {
         // Join the caller's transaction when there is one (table matches submit under a table lock).
         await using var transaction = dbContext.Database.CurrentTransaction is null
@@ -50,10 +56,11 @@ public class V3MatchesService(
 
         var membershipId = createdByMembershipId ?? await organizationService.GetCurrentMembershipIdAsync(orgId);
 
-        // Only manual entry can double-submit; matchmade results are tied to one
+        // Only manual entry and a claimed table game can double-submit; matchmade results are tied to one
         // active match. Lock before player resolution so concurrent enrolments
         // cannot assign different player IDs to the same member and bypass detection.
-        if (source == MatchSource.Manual)
+        var canDoubleSubmit = source == MatchSource.Manual || claimedGameOverAt is not null;
+        if (canDoubleSubmit)
         {
             await dbContext.Database.ExecuteSqlInterpolatedAsync(
                 $"SELECT pg_advisory_xact_lock(hashtext({leagueId.ToString()}))");
@@ -67,9 +74,9 @@ public class V3MatchesService(
 
         var now = DateTimeOffset.UtcNow;
 
-        if (source == MatchSource.Manual)
+        if (canDoubleSubmit)
         {
-            await EnsureNotRecentlySubmittedAsync(leagueId, request, resolvedTeams, now);
+            await EnsureNotRecentlySubmittedAsync(leagueId, request, resolvedTeams, now, claimedGameOverAt);
         }
 
         var match = new V3Match
@@ -106,16 +113,25 @@ public class V3MatchesService(
         Guid leagueId,
         SubmitMatchRequest request,
         List<List<LeaguePlayer>> resolvedTeams,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        DateTimeOffset? claimedGameOverAt)
     {
         var submittedTeams = resolvedTeams
             .Select((players, i) => TeamKey(players.Select(p => p.Id), request.Teams[i].Score))
             .ToHashSet();
 
         var since = now - DuplicateSubmissionWindow;
+        if (claimedGameOverAt < since)
+        {
+            since = claimedGameOverAt.Value;
+        }
+
+        // A match rated from another table game is that game, however alike the two are.
+        var isClaim = claimedGameOverAt is not null;
         var recentMatches = await dbContext.V3Matches
             .AsNoTracking()
             .Where(m => m.LeagueId == leagueId && m.RecordedAt >= since)
+            .Where(m => !isClaim || !dbContext.TableMatches.Any(t => t.MatchId == m.Id))
             .Select(m => m.Teams.Select(t => new
             {
                 t.Score,
@@ -129,8 +145,9 @@ public class V3MatchesService(
 
         if (isDuplicate)
         {
-            throw new ConflictException(
-                "An identical match was submitted less than 10 minutes ago. If this is a genuine rematch, wait before submitting it again.");
+            throw new ConflictException(isClaim
+                ? "This game is already recorded: someone submitted the same players and score after it was played."
+                : "An identical match was submitted less than 10 minutes ago. If this is a genuine rematch, wait before submitting it again.");
         }
     }
 
