@@ -49,8 +49,8 @@ The API serves the table hardware (goal counters and scoreboards) and the app sc
   - Scoreboard "New game": on a live match, **Save** finishes it (the board shows the result and its
     claim QR) and **Discard** throws it away (a linked match restarts at 0 : 0 with the same teams).
     On a finished linked match it is a **rematch**: the same teams at the same ends, at 0 : 0. On a
-    finished unlinked match (or a linked one of the league the table has since moved from) it starts a
-    new game: the lobby when the table can scan players in, otherwise a live 0 : 0 match.
+    finished unlinked match (or a linked one that ended more than an hour ago, or in a league the table
+    has since moved from) it starts a new game: the lobby when the table can scan players in, otherwise a live 0 : 0 match.
   - It **finishes** when a team reaches the league's winning score, on "New game → Save", on a
     "sleep" status from a table device (no activity for 2 min), or after
     `Hardware:LiveMatchTimeoutMinutes` (default 30) with no activity. A match that ends at 0 : 0 is
@@ -59,7 +59,8 @@ The API serves the table hardware (goal counters and scoreboards) and the app sc
     After that it expires and drops out of the claimable list.
   - A linked match that **reaches the winning score is submitted automatically**,
     `Hardware:AutoSubmitDelaySeconds` (default 10, 0 = off) after the winning goal. Until then an undo
-    on the board cancels it (the match is live again), and the board counts down (`submit_in_s`). Once
+    cancels it (the match is live again) unless the score is still won without that goal (the losers undid
+    their own), and the board counts down (`submit_in_s`). Once
     submitted, an undo gets 422, while scorers can still be picked (board and app) and Rematch still
     works. The submit runs on a 1 s check, under the table's row lock, and only from `Finished`, so
     several replicas never submit it twice. A failed submit retries every minute (an invalid result is
@@ -245,7 +246,8 @@ counter's goal).
      between the goal's arrival and the undo's (server receipt times).
    A refused undo isn't stored, so a retry gets the same answer.
 3. **Otherwise** → 201: the goal is undone as by the scoreboard's undo, so a finished match goes live
-   again and a pending auto-submit is cancelled.
+   again and a pending auto-submit is cancelled, unless the score is still won without the goal: the
+   match then stays finished, with the new score.
 
 An unclaimed or unassigned counter's undo → 201 with no effect.
 
@@ -293,12 +295,12 @@ access (league player, or moderator and up), **Mod** = Moderator or Owner, **Own
 |--------|------|--------|-----------------|
 | GET | `/tables` | Member | → `TableResponse[]` (ordered by name) |
 | GET | `/tables/{tableId}/live?since=&wait=` | Member | → `LiveTableResponse`. `version` changes on every change. **Long-poll** (the phone's live score): pass the `version` you have as `since`. The answer is held until it changes (at once in-process, ≤ 2 s across replicas) or for `wait` seconds (default 25, 0–60), and it's the current state either way. Re-request with the new `version`. Without `since`, or with an older one, it answers at once. |
-| POST | `/tables/{tableId}/new-game` | Member | `TableNewGameRequest` → `LiveTableResponse`. The scoreboard's "New game": `save: true` finishes the game (claimable), `false` throws it away. A finished linked game is confirmed and rematched as on the board, and a 0 : 0 game is unchanged. Records the member (`table_matches.ended_by_membership_id`). 409 when stale. |
+| POST | `/tables/{tableId}/new-game` | Member | `TableNewGameRequest` → `LiveTableResponse`. The scoreboard's "New game": `save: true` finishes the game (claimable), `false` throws it away. A finished linked game is confirmed and rematched as on the board (a rematch only within an hour of its end), and a 0 : 0 game is unchanged. Records the member (`table_matches.ended_by_membership_id`). 409 when stale. |
 | GET | `/tables/{tableId}/stats?from=&to=&tz=` | Member | → `TableStatsResponse` (see Occupancy and stats) |
 | GET | `/tables/stats?from=&to=&tz=` | Member | → `TablesStatsOverviewResponse`: every table's headline numbers |
 | GET | `/table-matches?tableId=` | Member | → `TableMatchResponse[]`: claimable matches (finished, unsubmitted, unlinked, within the claim window), newest first. `tableId` is optional. |
-| POST | `/leagues/{leagueId}/table-matches/{tableMatchId}/claim` | League | `ClaimTableMatchRequest` → `MatchResponse` (the new match, `source: "Table"`). 400 when `leagueId` isn't the table's league. Send the score the claimer was shown as `expectedScoreA`/`expectedScoreB` (optional, each checked when given): 409 when the game's score is no longer that (a goal, an undo, or a queued goal that arrived late), and nothing is rated; show the new score and ask again. |
-| POST | `/leagues/{leagueId}/active-matches/{activeMatchId}/link-table` | League | `LinkTableRequest` → `LiveTableResponse`. 400 when the table plays in another league. One open game holds an active match: a finished game that had it (on any table) gives it up and stays claimable as an unlinked one. 409 when it is live on another table, or its finished game is waiting for the auto-submit. |
+| POST | `/leagues/{leagueId}/table-matches/{tableMatchId}/claim` | League | `ClaimTableMatchRequest` → `MatchResponse` (the new match, `source: "Table"`). 400 when `leagueId` isn't the table's league. Send the score the claimer was shown as `expectedScoreA`/`expectedScoreB` (optional, each checked when given): 409 when the game's score is no longer that (a goal, an undo, or a queued goal that arrived late), and nothing is rated; show the new score and ask again. Also 409 when an unlinked game was typed in meanwhile (see Claim). |
+| POST | `/leagues/{leagueId}/active-matches/{activeMatchId}/link-table` | League | `LinkTableRequest` → `LiveTableResponse`. 403 unless the caller plays in the active match or is a moderator. 400 when the table plays in another league. One open game holds an active match: a finished game that had it (on any table) gives it up and stays claimable as an unlinked one. 409 when it is live on another table, or its finished game is waiting for the auto-submit. |
 
 **Claim**: you can claim a `Live` or `Finished` match. A live one is finished first.
 - **Unclaimed** match: `teams` is required, with exactly one entry for end `A` and one for end `B`.
@@ -306,7 +308,8 @@ access (league player, or moderator and up), **Mod** = Moderator or Owner, **Own
   (`leaguePlayerId` | `organizationMembershipId` | `newPlayer`), checked against the league's team
   size. The scores come from the table, never from the client. The usual match rules apply (for
   example, the winner must reach the league's winning score), and a match that breaks them gets a
-  400.
+  400. 409 when a match with the same teams and scores was recorded after the game's last goal (or in the
+  last 10 min) and wasn't rated from another table game: someone typed this game in on Submit already.
 - **Linked** match: `teams` is ignored. `leagueId` must be the active match's league. The caller
   must be a participant or a moderator, as for `POST active-matches/{id}/submit`.
 - Errors: 404 for an unknown match, 409 if the match is already submitted or discarded, 400 if it
