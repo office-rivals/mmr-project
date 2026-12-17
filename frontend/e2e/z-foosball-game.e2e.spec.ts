@@ -4,6 +4,7 @@
 // and the finished game is claimed on "Who played?" and saved to the league.
 // It saves a match and an enrolment token, so it runs last (z-) and leaves
 // the earlier specs' seed untouched.
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
   test,
@@ -156,6 +157,111 @@ test('a game counted by the goal counters is followed live and saved', async ({
   await page.goto(TABLE_URL);
   await expect(score).toBeVisible();
   await expect(finished).toHaveCount(0);
+});
+
+// A matchmade game of Alice & Bob (team 0) against Carol & Dave (team 1).
+const ORG = '11111111-1111-1111-1111-111111111111';
+const LEAGUE = '22222222-2222-2222-2222-222222222222';
+const PENDING = 'eeeeeeee-5030-0000-0000-000000000001';
+const TEAMS = [
+  'eeeeeeee-5030-0000-0000-000000000002',
+  'eeeeeeee-5030-0000-0000-000000000003',
+];
+const ACTIVE = 'eeeeeeee-5030-0000-0000-000000000004';
+
+/** psql is the sanctioned arrange/inspect channel for e2e (see e2e/README.md). */
+function runSql(sql: string) {
+  execFileSync(
+    'psql',
+    [
+      '-h',
+      process.env.E2E_DB_HOST ?? 'localhost',
+      '-p',
+      process.env.E2E_DB_PORT ?? '5433',
+      '-U',
+      process.env.E2E_DB_USER ?? 'postgres',
+      '-d',
+      process.env.E2E_DB_NAME ?? 'mmr_project',
+      '-v',
+      'ON_ERROR_STOP=1',
+    ],
+    {
+      env: {
+        ...process.env,
+        PGPASSWORD: process.env.E2E_DB_PASS ?? 'this_is_a_hard_password1337',
+      },
+      input: sql,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    }
+  );
+}
+
+const insertMatchmadeGame = () =>
+  runSql(`
+    INSERT INTO pending_matches
+      (id, organization_id, league_id, status, expires_at, created_at)
+    VALUES ('${PENDING}', '${ORG}', '${LEAGUE}', 1, now() + interval '5 minutes', now());
+    INSERT INTO pending_match_teams
+      (id, organization_id, league_id, pending_match_id, index, created_at)
+    VALUES ('${TEAMS[0]}', '${ORG}', '${LEAGUE}', '${PENDING}', 0, now()),
+           ('${TEAMS[1]}', '${ORG}', '${LEAGUE}', '${PENDING}', 1, now());
+    INSERT INTO pending_match_team_players
+      (id, pending_match_team_id, league_player_id, index, created_at)
+    SELECT gen_random_uuid(), p.team::uuid, lp.id, p.index, now()
+    FROM (VALUES ('alia', '${TEAMS[0]}', 0), ('bobr', '${TEAMS[0]}', 1),
+                 ('caca', '${TEAMS[1]}', 0), ('dada', '${TEAMS[1]}', 1)
+         ) p(username, team, index)
+    JOIN organization_memberships om
+      ON om.username = p.username AND om.organization_id = '${ORG}'
+    JOIN league_players lp
+      ON lp.organization_membership_id = om.id AND lp.league_id = '${LEAGUE}';
+    INSERT INTO active_matches
+      (id, organization_id, league_id, pending_match_id, started_at, created_at)
+    VALUES ('${ACTIVE}', '${ORG}', '${LEAGUE}', '${PENDING}', now(), now());
+  `);
+
+const removeMatchmadeGame = () =>
+  runSql(`
+    DELETE FROM table_matches WHERE active_match_id = '${ACTIVE}';
+    DELETE FROM table_roster_entries WHERE table_id = '${TABLE_2}';
+    DELETE FROM active_matches WHERE id = '${ACTIVE}';
+    DELETE FROM pending_match_team_players
+      WHERE pending_match_team_id IN ('${TEAMS.join("', '")}');
+    DELETE FROM pending_match_teams WHERE pending_match_id = '${PENDING}';
+    DELETE FROM pending_matches WHERE id = '${PENDING}';
+  `);
+
+test('linking a matchmade game asks which team is at which end', async ({
+  page,
+}) => {
+  insertMatchmadeGame();
+  try {
+    await page.goto(TABLE_URL);
+    const game = page.getByRole('button', { name: /Alice.* vs .*Carol/ });
+    const dialog = page.getByRole('dialog', { name: 'Who plays as Blue?' });
+    await expect(async () => {
+      if (!(await dialog.isVisible())) await game.click();
+      await expect(dialog).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
+    await expect(dialog).toContainText('The other team plays as Yellow.');
+
+    // Closed without an answer: nothing is linked.
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(game).toBeEnabled();
+
+    // The match's second team stands at end A (Blue), so it isn't the API's
+    // default: each team's goals must land on its own side.
+    await game.click();
+    await dialog.getByRole('button', { name: /Carol/ }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(
+      page.getByRole('region', { name: 'Live score' })
+    ).toContainText(/Carol.*Dave.*\s*0\s*:\s*Alice.*Bob.*\s*0/);
+    await expect(game).toHaveCount(0);
+  } finally {
+    removeMatchmadeGame();
+  }
 });
 
 test('a table deleted under an open live page says so and stops reconnecting', async ({

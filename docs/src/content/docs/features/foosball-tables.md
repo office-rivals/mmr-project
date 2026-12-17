@@ -59,7 +59,7 @@ The screen shows the table's score, which you can't edit, and then the same step
 
 The number of players per team follows the league's format (1v1 or 2v2). **Submit result** records it as a normal rated match in the table's league; a table from another league can't be claimed there. If the match has already been saved, or is older than the claim window (7 days by default), the page says so and shows the normal submit form instead.
 
-**Matchmade games.** If you are playing a match that matchmaking already created, link it to the table from the table's page. Goals then count towards that match, and the scoreboard shows the players' names.
+**Matchmade games.** If you are playing a match that matchmaking already created, link it to the table from the table's page. It asks which of the two teams plays at which end (*Who plays as Red?*), so each goal goes to the team that scored it. Goals then count towards that match, and the scoreboard shows the players' names.
 
 **Goals and scorers.** A match scored on a table has a match page (`/<org>/<league>/match/<match>`) that lists its goals: the time since the first goal, the score after it, and who scored. Players of the match and moderators can set, fix or clear each goal's scorer, for example after a game claimed in the app, where nobody picked scorers on the scoreboard. Picking a player of the other team records an own goal, shown as *Oops, own goal by …*. The score never changes, as on the scoreboard.
 

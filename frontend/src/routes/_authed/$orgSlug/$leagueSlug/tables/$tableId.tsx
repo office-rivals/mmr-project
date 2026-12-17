@@ -48,6 +48,7 @@ import { getApiErrorDetails } from '@/lib/server/apiError';
 import { requireApiClientV3 } from '@/lib/server/apiClientV3';
 import { HttpError } from '@/lib/http-error';
 import { cn } from '@/lib/utils';
+import type { ActiveMatchResponse } from '@/api-v3';
 import type {
   LiveTableResponse,
   TableEnd,
@@ -137,7 +138,9 @@ const newGameFn = createServerFn({ method: 'POST' })
   );
 
 const linkFn = createServerFn({ method: 'POST' })
-  .validator((input: Ids & { activeMatchId: string }) => input)
+  .validator(
+    (input: Ids & { activeMatchId: string; teamIndexAtEndA: number }) => input
+  )
   .handler(async ({ data }): Promise<{ error?: string; refused?: boolean }> => {
     const { foosballApi } = await requireApiClientV3();
     try {
@@ -145,7 +148,7 @@ const linkFn = createServerFn({ method: 'POST' })
         data.orgId,
         data.leagueId,
         data.activeMatchId,
-        data.tableId
+        { tableId: data.tableId, teamIndexAtEndA: data.teamIndexAtEndA }
       );
       return {};
     } catch (err) {
@@ -292,6 +295,8 @@ function TablePage() {
   // at the table (newGameVersion), so a later poll can't change what they
   // act on.
   const [confirming, setConfirming] = useState<LiveTableResponse | null>(null);
+  // The matchmade game being linked, while the page asks who plays at end A.
+  const [linking, setLinking] = useState<ActiveMatchResponse | null>(null);
   const [undone, setUndone] = useState<{ text: string; until: number }>();
   const now = useNow();
 
@@ -380,14 +385,18 @@ function TablePage() {
   };
 
   const link = useMutation({
-    mutationFn: (activeMatchId: string) =>
-      linkFn({ data: { ...ids, activeMatchId } }),
+    mutationFn: (choice: { activeMatchId: string; teamIndexAtEndA: number }) =>
+      linkFn({ data: { ...ids, ...choice } }),
     onSuccess: async (result) => {
+      setLinking(null);
       setError(result.error ?? null);
       // Linked, or refused: either way the games offered here have changed.
       if (!result.error || result.refused) await router.invalidate();
     },
-    onError: () => setError('Failed to link the match'),
+    onError: () => {
+      setLinking(null);
+      setError('Failed to link the match');
+    },
   });
 
   const goalLine = lastGoalText(table, match, now, formatTime);
@@ -600,13 +609,51 @@ function TablePage() {
               // Long names wrap instead of running off the button.
               className="h-auto py-2 whitespace-normal"
               disabled={link.isPending}
-              onClick={() => link.mutate(m.id)}
+              onClick={() => setLinking(m)}
             >
               {m.teams.map((t) => names(t.players)).join(' vs ')}
             </Button>
           ))}
         </section>
       )}
+
+      {/* Never assumed: the wrong end gives every goal to the other team, and
+          a table without a scoreboard can't swap them afterwards. */}
+      <Dialog
+        open={!!linking}
+        onOpenChange={(open) => !open && setLinking(null)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Who plays as {label('A')}?</DialogTitle>
+            <DialogDescription>
+              The other team plays as {label('B')}. This decides who gets each
+              goal.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-2">
+            {linking?.teams.map((t) => (
+              <Button
+                key={t.index}
+                variant="outline"
+                className="h-auto min-h-11 py-2 whitespace-normal"
+                disabled={link.isPending}
+                onClick={() =>
+                  link.mutate({
+                    activeMatchId: linking.id,
+                    teamIndexAtEndA: t.index,
+                  })
+                }
+              >
+                {names(t.players)}
+              </Button>
+            ))}
+            <Button variant="ghost" onClick={() => setLinking(null)}>
+              Cancel
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {trouble.length > 0 && (
         <ul className="text-center text-sm text-muted-foreground">

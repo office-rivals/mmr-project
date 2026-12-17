@@ -487,16 +487,20 @@ export class FoosballApi extends BaseAPI {
       request
     );
   }
+  /**
+   * `teamIndexAtEndA`: the match team (its `index`) playing at end A. Required
+   * here though the API defaults it: the wrong one rates the losers as winners.
+   */
   linkActiveMatch(
     orgId: string,
     leagueId: string,
     activeMatchId: string,
-    tableId: string
+    request: { tableId: string; teamIndexAtEndA: number }
   ) {
     return this.call<LiveTableResponse>(
       'POST',
       `${org(orgId)}/leagues/${leagueId}/active-matches/${activeMatchId}/link-table`,
-      { tableId }
+      request
     );
   }
 

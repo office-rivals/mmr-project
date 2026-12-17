@@ -21,6 +21,11 @@ describe('safeRedirectPath', () => {
     '\\\\evil.example',
     '/\t/evil.example',
     '/\n/evil.example',
+    // Same origin, but the dot segment leaves a path another site would answer.
+    '/.//evil.example',
+    '/x/..//evil.example',
+    '/.\\/evil.example',
+    '/%2e//evil.example',
     ' /x',
     'evil.example',
     '',
