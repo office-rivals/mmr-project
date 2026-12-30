@@ -1,0 +1,5 @@
+---
+"mmr-api": patch
+---
+
+chore(deps): bump go.opentelemetry.io/otel/exporters/otlp/otlptrace from 1.47.0 to 1.48.0 in /mmr-api
